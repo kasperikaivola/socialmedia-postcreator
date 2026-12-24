@@ -56,7 +56,7 @@ By default 1080 px wide in 9:16, 3:4, 4:5, 1:1 or 1.91:1. JPEG quality 95. H.264
 
 ## What has been tested
 
-On an Android 10 emulator without a graphics chip, with real photos and videos: analysis (faces, labels, rotated photos and videos), collage, vertical and square reels, side-by-side video, sound on and off, saving, and the shrunk release build from receiving pictures to playing the finished reel. Frames from the exported files were checked by eye.
+On an Android 10 emulator without a graphics chip, with real photos and videos: analysis (faces, labels, rotated photos and videos), collages, vertical and square reels, saving, settings that survive a restart, and the shrunk release build from receiving pictures to playing the finished video. Video collages with three and with seven tiles, videos taking turns, short clips repeating, blurred background, and sound following the featured video (checked by giving each test video its own tone). Frames from the exported files were checked by eye.
 
 Not tested yet: opening the system picker and the share sheet, speed and smoothness on a real phone, HDR footage, Gemini Nano, the cloud model against a live service, and phones from makers with unusual video encoders.
 
