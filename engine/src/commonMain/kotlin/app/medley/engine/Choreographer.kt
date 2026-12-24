@@ -138,7 +138,7 @@ object Choreographer {
         val opening = if (brief.movement == Movement.MIX || brief.movement == Movement.UNFOLD) ceil(kotlin.math.log2(atOnce.toFloat())).toInt() + 1 else 1
         val natural = run {
             val waiting = items.size - atOnce
-            val middle = max(min(atOnce, 6), 2 * ceil(waiting.toFloat() / swaps).toInt() + 1)
+            val middle = max(min(atOnce, 6), 2 * ceil(waiting.toFloat() / swaps).toInt() + 2)
             (if (still) 8000L else step * (opening + middle + 1)).coerceIn(6000L, max(brief.pace.capMs, 6000L))
         }
         val duration = brief.durationSec?.let { it * 1000L } ?: if (still) min(natural, items.filter { it.ref.isVideo }.minOfOrNull { it.ref.durationMs }?.coerceAtLeast(3000) ?: natural) else natural
@@ -201,8 +201,6 @@ object Choreographer {
             var middle = 0
             while (poses.size < last) {
                 val left = last - poses.size
-                val change = tilings.size > 1 && n > 2 && when (brief.movement) { Movement.SHUFFLE -> true; Movement.MIX -> middle % 3 == 2; else -> false }
-                if (change) tiling = (tiling + 1) % tilings.size
                 // Reopen what closed in the last pose, with a new video in the spotlight.
                 val fresh = closed
                 val stars = if (fresh.isNotEmpty()) fresh.take(2) else {
@@ -211,12 +209,17 @@ object Choreographer {
                     if (n >= 7) by.take(2) else by.take(1)
                 }
                 stars.forEach { seen[it] = (seen[it] ?: 0) + 1 }
-                closed = if (waiting.isEmpty() || left < 2) emptyList() else {
+                // Nobody leaves in the first pose: they would never have been seen.
+                closed = if (waiting.isEmpty() || left < 2 || poses.isEmpty()) emptyList() else {
                     // Spread the remaining videos over the poses that are left, one to close and one to reopen each.
-                    val need = ceil(waiting.size / max(1f, left / 2f)).toInt().coerceIn(1, min(swaps, n - 1))
+                    val need = ceil(waiting.size / max(1f, (left - 1) / 2f)).toInt().coerceIn(1, min(swaps, n - 1))
                     cast.indices.filter { it !in stars && it !in fresh }.sortedBy { since[it] }.take(min(need, waiting.size))
                 }
-                pose(featured(everyone - closed.toSet(), stars), stars[0])
+                val change = tilings.size > 1 && n > 2 && when (brief.movement) { Movement.SHUFFLE -> poses.isNotEmpty(); Movement.MIX -> middle % 3 == 2; else -> false }
+                val visible = everyone - closed.toSet()
+                // One of the arrangements that show this group best, not always the same one.
+                if (change) tiling = (tilings.indices - tiling).sortedBy { suits(it, visible) }.let { it[middle % min(3, it.size)] }
+                pose(featured(visible, stars), stars[0])
                 val at = poses.last().atMs + moveMs
                 for (k in closed) { turns[k] += waiting.removeFirst() to at; since[k] = poses.size; seen[k] = 0 }
                 middle++

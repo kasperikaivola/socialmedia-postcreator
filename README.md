@@ -1,6 +1,6 @@
 # Medley
 
-Pick photos and videos, say what you want, get posts that are ready for Instagram: reels, collages, carousels and side-by-side videos. Everything runs on the phone.
+Pick photos and videos, say what you want, get posts that are ready for Instagram: reels, collages, carousels and moving video collages. Everything runs on the phone.
 
 "Medley" is a working title. To rename the app, change `app_name` in `androidApp/src/main/res/values/strings.xml` and `shared/src/commonMain/composeResources/values/strings.xml`, and `applicationId` in `androidApp/build.gradle.kts`.
 
@@ -19,7 +19,7 @@ Needs JDK 21 and Android SDK platform 37.2. The app runs on Android 10 and later
 | Tests without a phone | `./gradlew :engine:jvmTest :shared:jvmTest` |
 | Check that shared code still compiles for iPhone | `./gradlew :shared:compileKotlinIosArm64` |
 | Screenshots of the interface, no phone needed | `MEDLEY_MEDIA=/folder/with/jpgs ./gradlew :shared:jvmTest --tests '*Screenshots*'` |
-| Full pipeline on a phone | copy photos and videos to `Pictures/MedleyTest`, then `./gradlew :androidApp:connectedDebugAndroidTest` |
+| Full pipeline on a phone | copy photos and at least 5 videos to `Pictures/MedleyTest`, then `./gradlew :androidApp:connectedDebugAndroidTest` |
 | Optimised APKs | `./gradlew :androidApp:assembleRelease` |
 | Play Store bundle | `./gradlew :androidApp:bundleRelease` |
 

@@ -33,6 +33,15 @@ class ChoreographerTest {
         }
     }
 
+    @Test fun everyTurnIsReallySeen() {
+        for (n in listOf(3, 7, 12, 18)) for (limit in listOf(3, 6, 9)) everyBrief { b ->
+            if (b.movement == Movement.STILL) return@everyBrief
+            val s = show(n, b, limit = limit); val seen = HashMap<String, Long>()
+            for (t in 0 until s.durationMs step 50) s.frame(t).filterNotNull().forEach { if (min(it.rect.width, it.rect.height / s.aspect) > 0.08f) seen[it.turn.item] = (seen[it.turn.item] ?: 0) + 50 }
+            s.tracks.flatten().forEach { assertTrue((seen[it.item] ?: 0) >= 450, "$n videos, $limit at once, ${b.movement} ${b.pace} ${b.energy}: ${it.item} seen ${seen[it.item]} ms") }
+        }
+    }
+
     @Test fun moreVideosMeanSmallerTiles() {
         fun typical(n: Int): Float { val s = show(n, Brief(movement = Movement.SPOTLIGHT)); return s.frame(s.durationMs - 1).filterNotNull().map { it.rect.area }.average().toFloat() }
         val sizes = listOf(2, 4, 6, 9).map(::typical)
@@ -85,11 +94,11 @@ class ChoreographerTest {
     }
 
     @Test fun noVisibleTileIsTooSmallToRead() {
-        for (n in listOf(2, 4, 6, 9)) for (e in Energy.entries) {
-            val s = show(n, Brief(energy = e))
+        for (n in listOf(2, 3, 4, 6, 9)) for (e in Energy.entries) for (m in Movement.entries) for (limit in listOf(3, 9)) for (f in listOf(Format.STORY, Format.SQUARE)) {
+            val s = show(n, Brief(energy = e, movement = m), f, limit = limit)
             for ((i, p) in s.poses.withIndex()) {
                 val settled = min(p.atMs + p.moveMs + 1, (s.poses.getOrNull(i + 1)?.atMs ?: s.durationMs) - 1)
-                s.frame(settled).filterNotNull().forEach { assertTrue(min(it.rect.width, it.rect.height / s.aspect) > 0.07f, "$n $e pose $i ${it.rect}") }
+                s.frame(settled).filterNotNull().forEach { assertTrue(min(it.rect.width, it.rect.height / s.aspect) > 0.07f, "$n $e $m $limit $f pose $i ${it.rect}") }
             }
         }
     }

@@ -5,7 +5,7 @@
 1. Pick up to 60 photos and videos, or share them to Medley from any gallery app.
 2. The phone looks at each one: sharpness, exposure, colour, faces, smiles, open eyes, what is in the picture, near-duplicates, the best stretch of each video.
 3. Say what you want in plain words, in English, German or Portuguese. The app shows how it understood you while you type, and every part can be corrected with a tap. Say nothing and you get a mix.
-4. Get finished posts. Shuffle, swap pictures, change look or shape, save, share.
+4. Get finished posts. Shuffle them, swap pictures, or open Adjust to change anything about one post while its preview plays. Save or share.
 
 A red wax pencil rings the pictures that will be used; left-out ones say why. Tapping a picture overrides the choice.
 
@@ -23,6 +23,20 @@ A red wax pencil rings the pictures that will be used; left-out ones say why. Ta
 | Permissions | None for media | The system photo picker grants access to picked items only. |
 | Minimum version | Android 10 | Fast system thumbnails, permission-free saving, HDR tone mapping and reliable multi-video export all start there. |
 
+## Video collages
+
+A collage is a performance. The full show opens on one video filling the canvas, unfolds into all of them, hands the spotlight around while the arrangement keeps changing, and ends with everyone together. Other movements: Spotlight, Unfold, Shuffle, Still grid.
+
+- **Tiling.** The canvas is cut into tiles by a tree of dividing lines (`Tiling`). Each tile has an emphasis: 1 is natural size, more grows it, 0 closes it. Moving between two states moves the dividing lines, so tiles swell, shrink, open and close with no gap or overlap at any instant. A featured tile grows only as far as every neighbour stays readable.
+- **Many videos.** Up to 9 share the canvas by default, up to 12 if the user asks and the phone's decoders allow it; tiles get smaller to make room. With more videos (up to 30) a tile closes, changes its video while closed, and reopens in the spotlight.
+- **Choreography.** `Choreographer` writes a list of poses; `Show.frame(t)` says where every tile is and which part of its video it shows at time t. It takes about 2 microseconds. The live preview and the exporter both ask it, so they always match.
+- **Export.** One Media3 sequence per track. A shader (`TileEffect`) crops, rounds corners and smooths each video for its current size; the compositor places the tiles. An invisible still image is the first input: the compositor makes one output frame per frame of its first input, so movement is even whatever the frame rates of the videos.
+- **Sound** follows the featured video with a short crossfade, or plays all together.
+
+## Settings
+
+`Brief` holds every decision about a post. The user's settings are a `Brief`, the request is read on top of it, and each finished post keeps its own copy for Adjust. So every setting works in three places without extra code, and adding one means one field and one control. `ExportPrefs` holds what only affects the files: size, frame rate, quality, HEVC.
+
 ## How it stays smooth
 
 - **Plan ahead.** Posts are planned again after each keystroke, in the background. "Make posts" shows results that already exist.
@@ -38,7 +52,7 @@ A red wax pencil rings the pictures that will be used; left-out ones say why. Ta
 
 ## Output
 
-1080 px wide in 9:16, 3:4, 4:5, 1:1 or 1.91:1. JPEG quality 95. H.264 and AAC, 30 fps, about 11 Mbit/s for a full-height reel. HDR footage is converted to standard range. Cuts fall on half seconds, so a 120 bpm track added in Instagram lands on them.
+By default 1080 px wide in 9:16, 3:4, 4:5, 1:1 or 1.91:1. JPEG quality 95. H.264 and AAC, 30 fps, about 11 Mbit/s for a full-height reel. HDR footage is converted to standard range. Cuts fall on half seconds, so a 120 bpm track added in Instagram lands on them.
 
 ## What has been tested
 
@@ -51,7 +65,7 @@ Not tested yet: opening the system picker and the share sheet, speed and smoothn
 - Crossfades are not possible in Media3 yet; calm reels dip through black.
 - No music library, because of licensing. Add a track in Instagram when posting.
 - An export stops if Android ends the app in the background. A foreground service would fix that.
-- Side-by-side videos play at most four clips, the safe number of simultaneous hardware decoders.
+- The live preview of a video collage moves the tiles but shows a still from each video. The videos play in the finished file, which replaces the preview when it is ready.
 
 ## Next
 

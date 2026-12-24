@@ -335,9 +335,18 @@ private class Stage(private val show: Show) {
     }
 }
 
-/** Volume over time for one clip. */
+/**
+ * Volume over time for one clip, worked out once per millisecond. It stays a hair below 1, because at
+ * exactly 1 Media3 insists on being told in advance how long that will last.
+ */
 private class TrackGain(private val gain: (Long) -> Float) : GainProcessor.GainProvider {
-    override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int) = gain(samplePosition * 1000 / sampleRate)
+    private var at = -1L
+    private var value = 0f
+    override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float {
+        val ms = samplePosition * 1000 / sampleRate
+        if (ms != at) { at = ms; value = gain(ms).coerceIn(0f, 0.9999f) }
+        return value
+    }
     override fun isUnityUntil(samplePosition: Long, sampleRate: Int) = C.TIME_UNSET
 }
 

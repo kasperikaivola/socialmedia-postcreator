@@ -15,6 +15,7 @@
 
 Notes for that work:
 
+- For video collages, `Show.frame(t)` gives every tile's place and crop; the same custom compositor can draw them.
 - `Motion` in `engine` defines every camera move and fade as a function of time. The iPhone compositor should call it per frame, as `Media3Exporter` does, so both platforms cut identically.
 - Vision's label names differ from ML Kit's. Extend the label lists in `Subjects`.
 - `PixelAnalysis` runs unchanged on an ARGB buffer.

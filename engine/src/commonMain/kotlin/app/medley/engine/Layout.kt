@@ -58,9 +58,16 @@ sealed interface Tiling {
     companion object {
         val NOWHERE = NRect(0f, 0f, 0f, 0f)
 
+        /**
+         * How strongly a part asks for space: the average over its open tiles. Closed ones do not count, so
+         * when one of a pair closes, the other takes over its room instead of the whole row shrinking.
+         */
         private fun pull(t: Tiling, e: FloatArray): Float = when (t) {
             is Tile -> e[t.index]
-            is Split -> t.share * pull(t.a, e) + (1 - t.share) * pull(t.b, e)
+            is Split -> {
+                val a = pull(t.a, e); val b = pull(t.b, e)
+                if (a <= 0f) b else if (b <= 0f) a else t.share * a + (1 - t.share) * b
+            }
         }
 
         private fun fill(t: Tiling, e: FloatArray, r: NRect, out: Array<NRect>) {
