@@ -1,0 +1,95 @@
+package app.medley.platform
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import app.medley.engine.Insight
+import app.medley.engine.Look
+import app.medley.engine.MediaRef
+import app.medley.engine.Page
+import app.medley.engine.Post
+import app.medley.engine.Scene
+import app.medley.engine.TitleSpec
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Everything the app needs from the operating system. Android implements it in androidMain. An iPhone
+ * version implements the same seven pieces with Vision, AVFoundation and PhotosUI; see docs/IOS.md.
+ */
+class Platform(
+    val library: MediaLibrary,
+    val videos: VideoExporter,
+    val outbox: Outbox,
+    val onDeviceModel: LanguageModel,
+    val cloudModel: LanguageModel,
+    val settings: SettingsStore,
+    val ui: PlatformUi,
+)
+
+interface MediaLibrary {
+    /** Reads size, length and date. Items that cannot be opened are left out. */
+    suspend fun describe(ids: List<String>): List<MediaRef>
+
+    /**
+     * A decoded frame, upright and in sRGB, no larger than [maxSide]. With [forExport] the bitmap must be
+     * readable by the CPU and frame-accurate; otherwise the platform may pick whatever draws fastest.
+     */
+    suspend fun frame(item: MediaRef, maxSide: Int, atMs: Long?, forExport: Boolean = false): ImageBitmap?
+
+    suspend fun inspect(item: MediaRef): Insight
+}
+
+sealed interface RenderState {
+    data class Working(val progress: Float) : RenderState
+    data class Done(val file: OutputFile) : RenderState
+    /** [reason] is for the log. [tooSlow] means trying again may well work. */
+    data class Failed(val reason: String, val tooSlow: Boolean = false) : RenderState
+}
+
+data class OutputFile(val path: String, val isVideo: Boolean)
+
+/** Draws still pages for the exporter, with the same code as the on-screen preview. */
+interface PageSource {
+    suspend fun page(page: Page, look: Look): ImageBitmap
+
+    /** For a clip that does not fill the canvas: everything around it, with a transparent hole where the clip shows. */
+    suspend fun surround(clip: Scene.Clip, look: Look, width: Int, height: Int): ImageBitmap?
+
+    /** The title alone on a transparent canvas, to lay over moving pictures. */
+    fun titleLayer(title: TitleSpec, width: Int, height: Int): ImageBitmap
+}
+
+interface VideoExporter {
+    /** Cancelling the collector cancels the export. */
+    fun render(post: Post, items: Map<String, MediaRef>, pages: PageSource): Flow<RenderState>
+}
+
+interface Outbox {
+    suspend fun writeImage(image: ImageBitmap, name: String): OutputFile
+    suspend fun saveToGallery(files: List<OutputFile>)
+    fun share(files: List<OutputFile>)
+}
+
+interface LanguageModel {
+    suspend fun isAvailable(): Boolean
+
+    /** The model's raw answer, or null if it could not answer. */
+    suspend fun reply(prompt: String): String?
+}
+
+data class CloudSettings(val enabled: Boolean = false, val endpoint: String = "", val model: String = "", val key: String = "") {
+    val isComplete get() = enabled && endpoint.startsWith("https://") && model.isNotBlank()
+}
+
+interface SettingsStore {
+    fun loadCloud(): CloudSettings
+    fun saveCloud(settings: CloudSettings)
+}
+
+interface PlatformUi {
+    /** Returns a function that opens the system's own photo picker. */
+    @Composable fun rememberPicker(onPicked: (List<String>) -> Unit): () -> Unit
+
+    /** Plays [file] in a loop. */
+    @Composable fun Video(file: OutputFile, muted: Boolean, modifier: Modifier)
+}

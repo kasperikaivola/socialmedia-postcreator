@@ -1,0 +1,7 @@
+<resources>
+    <color name="table">#E4E9EC</color>
+    <style name="Theme.Medley" parent="android:Theme.Material.Light.NoActionBar">
+        <!-- Same colour as the first screen, so starting up shows no flash. -->
+        <item name="android:windowBackground">@color/table</item>
+    </style>
+</resources>

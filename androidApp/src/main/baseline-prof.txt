@@ -1,0 +1,4 @@
+# Compiled ahead of time on install, so the first launch and first scroll run at full speed.
+# Compose, Media3 and the rest bring their own profiles; these lines add the app's code.
+HSPLapp/medley/**->**(**)**
+Lapp/medley/**;

@@ -1,0 +1,6 @@
+<resources>
+    <color name="table">#262C31</color>
+    <style name="Theme.Medley" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/table</item>
+    </style>
+</resources>
