@@ -88,7 +88,7 @@ class Media3Exporter(
     private val context: Context,
     private val library: AndroidMediaLibrary,
     /** Give up when nothing has been written for this long. */
-    private val stallMs: Long = 60_000,
+    private val stallMs: Long = 120_000,
 ) : VideoExporter {
 
     override fun render(post: Post, items: Map<String, MediaRef>, pages: PageSource, export: ExportPrefs): Flow<RenderState> = callbackFlow {

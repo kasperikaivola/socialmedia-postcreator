@@ -28,7 +28,9 @@ class FrameStore(private val library: MediaLibrary, private val scope: Coroutine
         val key = Key(item.id, bucket(size), atMs ?: -1)
         entries.remove(key)?.let { entries[key] = it; return it.state } // move to the young end
         // Something of the same picture, at another size, is a better placeholder than nothing.
-        val standIn = if (key.size == SOFT_PX) null else entries.entries.lastOrNull { it.key.id == item.id && it.key.size != SOFT_PX && it.key.atMs == key.atMs && it.value.state.value != null }?.value?.state?.value
+        val ready = if (key.size == SOFT_PX) emptyList() else entries.entries.filter { it.key.id == item.id && it.key.size != SOFT_PX && it.value.state.value != null }
+        // Best is the same moment at another size; for videos, any moment still beats an empty tile.
+        val standIn = (ready.lastOrNull { it.key.atMs == key.atMs } ?: ready.lastOrNull())?.value?.state?.value
         val entry = Entry(mutableStateOf(standIn))
         entries[key] = entry
         scope.launch {

@@ -158,4 +158,12 @@ class StudioTest {
         val p = m.until { it.posts != null }.posts!!.single() as Post.Mosaic
         assertEquals(11, p.items.size); assertEquals(9, p.show.tracks.size)
     }
+
+    @Test fun aTileNeverWaitsEmptyOnceItsThumbnailIsThere() = runBlocking(main) {
+        val lib = DesktopLibrary(mapOf("clip" to noisy(1))); val ref = lib.describe(listOf("clip")).single()
+        val store = app.medley.render.FrameStore(lib, this)
+        val thumb = store.frame(ref, 320); withTimeout(5000) { while (thumb.value == null) delay(5) }
+        assertNotNull(store.frame(ref, 640, atMs = 1234).value)
+        Unit
+    }
 }
