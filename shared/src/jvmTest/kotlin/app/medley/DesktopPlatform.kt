@@ -25,7 +25,7 @@ import kotlin.math.min
 
 /** A stand-in for the phone: pictures from memory or a folder, no ML, no video. */
 class DesktopLibrary(private val pictures: Map<String, BufferedImage>, private val extra: (Insight) -> Insight = { it }) : MediaLibrary {
-    override suspend fun describe(ids: List<String>) = ids.mapNotNull { id -> pictures[id]?.let { MediaRef(id, if ("clip" in id) MediaKind.VIDEO else MediaKind.PHOTO, it.width, it.height, if ("clip" in id) 9000 else 0) } }
+    override suspend fun describe(ids: List<String>) = ids.mapNotNull { id -> pictures[id]?.let { MediaRef(id, if ("clip" in id) MediaKind.VIDEO else MediaKind.PHOTO, it.width, it.height, if ("clip" in id) 9000L else 0L) } }
     override suspend fun frame(item: MediaRef, maxSide: Int, atMs: Long?, forExport: Boolean): ImageBitmap? = withContext(Dispatchers.Default) { scaled(pictures.getValue(item.id), maxSide).toComposeImageBitmap() }
     override suspend fun inspect(item: MediaRef): Insight = withContext(Dispatchers.Default) {
         val s = scaled(pictures.getValue(item.id), 256)
@@ -44,18 +44,25 @@ fun folder(dir: File): Map<String, BufferedImage> = dir.listFiles()!!.filter { i
 
 class RecordingOutbox : Outbox {
     val saved = mutableListOf<OutputFile>()
-    override suspend fun writeImage(image: ImageBitmap, name: String) = OutputFile(name, false)
+    override suspend fun writeImage(image: ImageBitmap, name: String, quality: Int) = OutputFile(name, false)
     override suspend fun saveToGallery(files: List<OutputFile>) { saved += files }
     override fun share(files: List<OutputFile>) {}
 }
 
 fun desktopPlatform(library: MediaLibrary, outbox: Outbox = RecordingOutbox(), model: LanguageModel = NoModel, video: RenderState = RenderState.Working(0.4f)) = Platform(
-    library, object : VideoExporter { override fun render(post: Post, items: Map<String, MediaRef>, pages: PageSource): Flow<RenderState> = flowOf(video) },
-    outbox, model, NoModel, object : SettingsStore { override fun loadCloud() = CloudSettings(); override fun saveCloud(settings: CloudSettings) {} },
+    library, object : VideoExporter { override fun render(post: Post, items: Map<String, MediaRef>, pages: PageSource, export: ExportPrefs): Flow<RenderState> = flowOf(video) },
+    outbox, model, NoModel, MemorySettings(),
     object : PlatformUi {
         @Composable override fun rememberPicker(onPicked: (List<String>) -> Unit): () -> Unit = {}
         @Composable override fun Video(file: OutputFile, muted: Boolean, modifier: Modifier) = Box(modifier.background(Color.DarkGray))
     },
 )
+
+class MemorySettings(private var text: String? = null) : SettingsStore {
+    override fun loadPrefs() = Prefs.decode(text)
+    override fun savePrefs(prefs: Prefs) { text = prefs.encode() }
+    override fun loadCloud() = CloudSettings()
+    override fun saveCloud(settings: CloudSettings) {}
+}
 
 object NoModel : LanguageModel { override suspend fun isAvailable() = false; override suspend fun reply(prompt: String): String? = null }

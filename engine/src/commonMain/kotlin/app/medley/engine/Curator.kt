@@ -30,9 +30,11 @@ object Curator {
             // Only filter when the phone actually recognised the subject; otherwise use everything.
             if (matching >= minimum) pool = drop(pool, Skip.OFF_TOPIC, minimum) { Subjects.match(brief.subjects, it.labels) == 0f }
         }
-        val twins = duplicates(pool, overrides.keep)
-        pool = drop(pool, Skip.DUPLICATE, minimum) { it.id in twins }
-        pool = drop(pool, Skip.BLURRY, minimum) { it.isBlurry && !it.ref.isVideo }
+        if (brief.similar != Similar.KEEP_ALL) {
+            val twins = duplicates(pool, overrides.keep, copiesOnly = brief.similar == Similar.SKIP_COPIES)
+            pool = drop(pool, Skip.DUPLICATE, minimum) { it.id in twins }
+        }
+        if (brief.skipBlurry) pool = drop(pool, Skip.BLURRY, minimum) { it.isBlurry && !it.ref.isVideo }
 
         val cap = (brief.maxItems ?: limit).coerceAtMost(limit).coerceAtLeast(overrides.keep.count { k -> pool.any { it.id == k } }).coerceAtLeast(1)
         if (pool.size > cap) {
@@ -51,22 +53,22 @@ object Curator {
     }
 
     /** Ids of shots that repeat a better one. */
-    private fun duplicates(items: List<Insight>, keep: Set<String>): Set<String> {
+    private fun duplicates(items: List<Insight>, keep: Set<String>, copiesOnly: Boolean): Set<String> {
         val best = items.sortedWith(compareByDescending<Insight> { it.id in keep }.thenByDescending { it.quality })
         val kept = ArrayList<Insight>()
         val out = HashSet<String>()
         for (i in best) {
-            if (i.id !in keep && kept.any { isTwin(it, i) }) out += i.id else kept += i
+            if (i.id !in keep && kept.any { isTwin(it, i, copiesOnly) }) out += i.id else kept += i
         }
         return out
     }
 
-    private fun isTwin(a: Insight, b: Insight): Boolean {
+    private fun isTwin(a: Insight, b: Insight, copiesOnly: Boolean): Boolean {
         if (a.ref.kind != b.ref.kind) return false
         val d = PixelAnalysis.hashDistance(a.pixels.hash, b.pixels.hash)
         val ta = a.ref.takenAtMs; val tb = b.ref.takenAtMs
         val burst = ta != null && tb != null && abs(ta - tb) < 20_000
-        return d <= 4 || (burst && d <= 14)
+        return d <= (if (copiesOnly) 2 else 4) || (!copiesOnly && burst && d <= 14)
     }
 
     /** Picks strong shots that differ from each other, so one good scene cannot fill the whole post. */

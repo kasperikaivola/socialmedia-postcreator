@@ -3,12 +3,15 @@ package app.medley.engine
 import kotlin.math.max
 import kotlin.math.min
 
+/** What this phone can take. */
+data class Limits(val videosAtOnce: Int = 9)
+
 data class Plan(val brief: Brief, val selection: Selection, val posts: List<Post>)
 
 /** Turns a request and an analysed selection into finished posts. Pure and deterministic. */
 object Planner {
 
-    fun plan(items: List<Insight>, brief: Brief, overrides: Curator.Overrides = Curator.Overrides()): Plan {
+    fun plan(items: List<Insight>, brief: Brief, overrides: Curator.Overrides = Curator.Overrides(), limits: Limits = Limits()): Plan {
         require(items.isNotEmpty()) { "Nothing to plan with" }
         val usable = items.count { it.id !in overrides.drop }
         if (usable == 0) return Plan(brief, Curator.select(items, brief, 1, overrides, minimum = 0), emptyList())
@@ -20,17 +23,17 @@ object Planner {
         for (kind in kinds) {
             when (kind) {
                 OutputKind.COLLAGE -> {
-                    val each = (brief.maxItems ?: 6).coerceIn(1, LayoutEngine.MAX_ITEMS)
+                    val each = (brief.maxItems ?: brief.collageItems ?: 6).coerceIn(1, LayoutEngine.MAX_ITEMS)
                     val wide = Curator.select(items, brief.copy(maxItems = null), each * versions, overrides)
                     // Enough pictures for every version to be different; otherwise vary the layout.
                     val split = versions > 1 && wide.picked.size >= max(2, each - 1) * versions
-                    val one = if (split) wide else Curator.select(items, brief, each, overrides)
+                    val one = if (split) wide else Curator.select(items, brief.copy(maxItems = null), each, overrides)
                     selections += one
                     val groups = if (split) wide.picked.chunked((wide.picked.size + versions - 1) / versions) else List(versions) { one.picked }
                     groups.forEachIndexed { v, g -> posts += collage("collage-$v", g.take(LayoutEngine.MAX_ITEMS), brief, if (split) 0 else v) }
                 }
                 OutputKind.CAROUSEL -> {
-                    val s = Curator.select(items, brief, 14, overrides); selections += s
+                    val s = Curator.select(items, brief, (brief.maxItems ?: brief.slides ?: 14).coerceIn(1, 30), overrides); selections += s
                     repeat(versions) { posts += carousel("carousel-$it", s.picked, brief, it) }
                 }
                 OutputKind.REEL -> {
@@ -38,11 +41,11 @@ object Planner {
                     repeat(versions) { posts += reel("reel-$it", s.picked, brief, it) }
                 }
                 OutputKind.VIDEO_GRID -> {
-                    val videosFirst = items.sortedByDescending { it.ref.isVideo }
-                    val videos = videosFirst.filter { it.ref.isVideo && it.id !in overrides.drop }
-                    val pool = if (videos.size >= 2) videos else videosFirst.take(videos.size + 3)
-                    val s = Curator.select(pool, brief, (brief.maxItems ?: 4).coerceIn(2, 4), overrides); selections += s
-                    repeat(versions) { posts += videoGrid("grid-$it", s.picked, brief, it) }
+                    val videos = items.filter { it.ref.isVideo || it.id in overrides.drop }
+                    // One video alone is no collage, so photos join in.
+                    val pool = if (brief.photosToo || videos.count { it.id !in overrides.drop } < 2) items else videos
+                    val s = Curator.select(pool, brief, Choreographer.MAX_VIDEOS, overrides); selections += s
+                    repeat(versions) { posts += mosaic("mosaic-$it", s.picked, brief, it, limits) }
                 }
             }
         }
@@ -58,27 +61,29 @@ object Planner {
             when {
                 it == OutputKind.VIDEO_GRID && videos == 0 -> OutputKind.COLLAGE
                 it == OutputKind.VIDEO_GRID && items.size == 1 -> OutputKind.REEL
+                // "A collage" of nothing but videos should play.
+                it == OutputKind.COLLAGE && videos == items.size && videos > 1 -> OutputKind.VIDEO_GRID
                 else -> it
             }
         }.distinct().sorted() // Reels first, whatever order the words came in.
         if (wanted.isNotEmpty()) return wanted
         return buildList {
             if (videos > 0 || items.size >= 3 || brief.durationSec != null) add(OutputKind.REEL)
-            add(OutputKind.COLLAGE)
+            if (videos < items.size) add(OutputKind.COLLAGE)
             if (items.size >= 5) add(OutputKind.CAROUSEL)
             if (videos >= 2) add(OutputKind.VIDEO_GRID)
         }
     }
 
     /** The same post with another arrangement. [items] must hold every item the post uses. */
-    fun remake(post: Post, items: Map<String, Insight>, brief: Brief, variant: Int = post.variant): Post {
-        val list = post.items.mapNotNull { items[it] }
+    fun remake(post: Post, items: Map<String, Insight>, brief: Brief, variant: Int = post.variant, limits: Limits = Limits(), use: List<String> = post.items): Post {
+        val list = use.mapNotNull { items[it] }
         if (list.isEmpty()) return post
         return when (post.kind) {
-            OutputKind.COLLAGE -> collage(post.id, list, brief, variant)
+            OutputKind.COLLAGE -> collage(post.id, list.take(LayoutEngine.MAX_ITEMS), brief, variant)
             OutputKind.CAROUSEL -> carousel(post.id, list, brief, variant)
             OutputKind.REEL -> reel(post.id, list, brief, variant)
-            OutputKind.VIDEO_GRID -> videoGrid(post.id, list, brief, variant)
+            OutputKind.VIDEO_GRID -> mosaic(post.id, list, brief, variant, limits)
         }
     }
 
@@ -109,22 +114,21 @@ object Planner {
     private fun collage(id: String, items: List<Insight>, brief: Brief, variant: Int): Post.Stills {
         val format = brief.format ?: Format.PORTRAIT
         val page = page(items, format, brief, variant, brief.title)
-        return Post.Stills(id, OutputKind.COLLAGE, format, brief.look, items.map { it.id }, variant, listOf(page))
+        return Post.Stills(id, OutputKind.COLLAGE, format, brief.grade, items.map { it.id }, variant, listOf(page))
     }
 
     internal fun page(items: List<Insight>, format: Format, brief: Brief, variant: Int, title: String?): Page {
         val framed = brief.backdrop != Backdrop.NONE
-        val bg = when (brief.backdrop) {
-            Backdrop.WHITE -> WHITE
-            Backdrop.BLACK, Backdrop.NONE -> BLACK
-            Backdrop.TINT -> tint(items.maxBy { it.quality }.pixels.dominantArgb, 0.72f)
-        }
-        val margin = if (framed) 0.035f else 0f
-        val gutter = if (framed) 0.018f else 0.004f
+        val best = items.maxBy { it.quality }
+        val bg = background(brief, best)
+        val margin = if (framed) brief.border else 0f
+        val gutter = if (framed) brief.gap else 0.004f
         // Vertical distances are fractions of the height, so convert to keep margins visually equal.
         val my = margin * format.aspect; val gy = gutter * format.aspect
-        val strip = if (title != null && framed) 0.125f * min(1f, format.aspect / 0.8f).coerceAtLeast(0.7f) else 0f
-        val area = NRect(margin, my, 1f - margin, 1f - my - strip)
+        val strip = if (title != null && framed && brief.titlePlace != TitlePlace.MIDDLE) 0.125f * min(1f, format.aspect / 0.8f).coerceAtLeast(0.7f) else 0f
+        // A strip of its own at the top or bottom. A title in the middle lies on the pictures.
+        val top = brief.titlePlace == TitlePlace.TOP; val inStrip = framed && brief.titlePlace != TitlePlace.MIDDLE
+        val area = NRect(margin, my + if (top) strip else 0f, 1f - margin, 1f - my - if (top) 0f else strip)
         val areaAspect = area.width * format.aspect / area.height
 
         val layouts = LayoutEngine.arrange(items.map { LayoutItem(it.ref.aspect, weight(it, brief), it.focus) }, areaAspect)
@@ -142,24 +146,37 @@ object Planner {
             PageCell(i.id, r, cropFor(i, r, format), i.posterMs)
         }
         val spec = title?.let {
-            if (framed) TitleSpec(it, NRect(margin * 1.6f, 1f - my - strip, 1f - margin * 1.6f, 1f - my * 0.6f), if (luma(bg) > 140) INK else WHITE, overlay = false)
-            else overlayTitle(it)
+            val side = max(margin * 1.6f, 0.03f)
+            if (inStrip) TitleSpec(it, if (top) NRect(side, my * 0.6f, 1f - side, my + strip) else NRect(side, 1f - my - strip, 1f - side, 1f - my * 0.6f),
+                if (luma(bg) > 140) INK else WHITE, overlay = false)
+            else overlayTitle(it, brief)
         }
-        return Page(format, cells, bg, if (framed) 0.012f else 0f, spec)
+        return Page(format, cells, bg, if (framed) brief.corners else 0f, spec, if (brief.backdrop == Backdrop.BLUR) soft(best, format, best.posterMs) else null)
     }
 
     /** Clear of the areas Instagram covers with its own buttons and caption. */
-    private fun overlayTitle(text: String) = TitleSpec(text, NRect(0.08f, 0.60f, 0.84f, 0.78f), WHITE, overlay = true)
+    private fun overlayTitle(text: String, brief: Brief) = TitleSpec(text, when (brief.titlePlace) {
+        TitlePlace.TOP -> NRect(0.08f, 0.14f, 0.92f, 0.32f)
+        TitlePlace.MIDDLE -> NRect(0.08f, 0.40f, 0.92f, 0.60f)
+        TitlePlace.BOTTOM -> NRect(0.08f, 0.60f, 0.84f, 0.78f)
+    }, WHITE, overlay = true)
+
+    private fun background(brief: Brief, best: Insight) = when (brief.backdrop) {
+        Backdrop.WHITE -> WHITE
+        // A blurred picture covers it; black only decides that the title is white.
+        Backdrop.BLACK, Backdrop.NONE, Backdrop.BLUR -> BLACK
+        Backdrop.TINT -> tint(best.pixels.dominantArgb, 0.72f)
+    }
 
     private fun carousel(id: String, items: List<Insight>, brief: Brief, variant: Int): Post.Stills {
         val format = brief.format ?: Format.PORTRAIT
-        val units = pairUp(withHook(items, brief, variant), format, maxGroup = 2)
+        val units = pairUp(withHook(items, brief, variant), format, brief.fit, maxGroup = 2)
         val pages = units.take(20).mapIndexed { n, u ->
             // One picture per slide fills it; two share a framed page.
-            val b = if (u.size == 1 && fits(u[0], format)) brief.copy(backdrop = Backdrop.NONE) else brief
+            val b = if (u.size == 1 && fits(u[0], format, brief.fit)) brief.copy(backdrop = Backdrop.NONE) else brief
             page(u, format, b, variant, if (n == 0) brief.title else null)
         }
-        return Post.Stills(id, OutputKind.CAROUSEL, format, brief.look, items.map { it.id }, variant, pages)
+        return Post.Stills(id, OutputKind.CAROUSEL, format, brief.grade, items.map { it.id }, variant, pages)
     }
 
     private fun tint(argb: Int, towardsWhite: Float): Int {
@@ -179,8 +196,10 @@ object Planner {
         return listOf(hook) + items.filter { it !== hook }
     }
 
-    private fun fits(i: Insight, format: Format): Boolean {
+    private fun fits(i: Insight, format: Format, fit: Fit): Boolean {
         val a = i.ref.aspect
+        if (fit == Fit.FILL) return true
+        if (fit == Fit.WHOLE) return SmartCrop.loss(a, format.aspect) < 0.03f
         return SmartCrop.subjectCut(a, format.aspect, i.focus) < 0.2f && SmartCrop.loss(a, format.aspect) < 0.5f
     }
 
@@ -188,18 +207,18 @@ object Planner {
      * Pictures that would lose too much when filling the canvas alone share it with a neighbour
      * of the same kind instead. Landscape shots in a vertical reel are the usual case.
      */
-    private fun pairUp(items: List<Insight>, format: Format, maxGroup: Int): List<List<Insight>> {
+    private fun pairUp(items: List<Insight>, format: Format, fit: Fit, maxGroup: Int): List<List<Insight>> {
         val out = ArrayList<List<Insight>>()
         val left = ArrayDeque(items)
         while (left.isNotEmpty()) {
             val first = left.removeFirst()
-            if (first.ref.isVideo || fits(first, format)) { out += listOf(first); continue }
+            if (first.ref.isVideo || fits(first, format, fit)) { out += listOf(first); continue }
             val group = arrayListOf(first)
             // Look only a little ahead so the story stays in order.
             var i = 0; var seen = 0
             while (i < left.size && seen < 4 && group.size < maxGroup) {
                 val c = left[i]
-                if (!c.ref.isVideo && !fits(c, format)) { group += c; left.removeAt(i) } else i++
+                if (!c.ref.isVideo && !fits(c, format, fit)) { group += c; left.removeAt(i) } else i++
                 seen++
             }
             out += group
@@ -225,7 +244,7 @@ object Planner {
         }
 
         val units = ArrayList<Beat>()
-        for (g in pairUp(withHook(items, brief, variant), format, maxGroup = 3)) {
+        for (g in pairUp(withHook(items, brief, variant), format, brief.fit, maxGroup = 3)) {
             val i = g[0]
             units += if (i.ref.isVideo) clipUnit(i, i.moments.firstOrNull() ?: Moment(0, i.ref.durationMs, 0f))
             else {
@@ -251,9 +270,11 @@ object Planner {
         fit(units, exact = brief.durationSec?.let { it * 1000L }, cap = pace.capMs)
 
         val scenes = units.mapIndexed { n, u ->
+            val fades = brief.cuts == Cuts.FADE || (brief.cuts == Cuts.AUTO && pace == Pace.CALM)
             val entrance = when {
-                pace == Pace.CALM -> when { units.size == 1 -> Entrance.CUT; n == 0 -> Entrance.FADE_OUT; n == units.lastIndex -> Entrance.FADE_IN; else -> Entrance.FADE }
-                n == 0 -> Entrance.CUT
+                fades -> when { units.size == 1 -> Entrance.CUT; n == 0 -> Entrance.FADE_OUT; n == units.lastIndex -> Entrance.FADE_IN; else -> Entrance.FADE }
+                n == 0 || brief.cuts == Cuts.HARD -> Entrance.CUT
+                brief.cuts == Cuts.PUNCH -> Entrance.PUNCH
                 pace == Pace.QUICK -> if (n % 2 == 1) Entrance.PUNCH else Entrance.CUT
                 else -> if (u.items.size > 1) Entrance.PUNCH else Entrance.CUT
             }
@@ -262,13 +283,17 @@ object Planner {
                 u.clip != null -> {
                     val latest = max(0L, i.ref.durationMs - u.hold)
                     val start = (u.clip.middleMs - u.hold / 2).coerceIn(0, latest)
-                    val fills = SmartCrop.subjectCut(i.ref.aspect, format.aspect, i.focus) < 0.25f
-                    val window = if (fills) NRect.Full else SmartCrop.window(i.ref.aspect, format.aspect)
+                    val fills = when (brief.fit) {
+                        Fit.FILL -> true
+                        Fit.WHOLE -> SmartCrop.loss(i.ref.aspect, format.aspect) < 0.03f
+                        Fit.AUTO -> SmartCrop.subjectCut(i.ref.aspect, format.aspect, i.focus) < 0.25f
+                    }
+                    val window = if (fills) NRect.Full else SmartCrop.window(i.ref.aspect, format.aspect, whole = brief.fit == Fit.WHOLE)
                     Scene.Clip(i.id, start, cropFor(i, window, format), window, if (fills) null else soft(i, format, start + u.hold / 2), u.hold, entrance)
                 }
-                u.items.size == 1 && fits(i, format) -> {
+                u.items.size == 1 && fits(i, format, brief.fit) -> {
                     val wide = SmartCrop.crop(i.ref.aspect, format.aspect, i.focus)
-                    val close = SmartCrop.zoom(wide, i.focus, if (pace == Pace.QUICK) 1.07f else 1.13f)
+                    val close = SmartCrop.zoom(wide, i.focus, 1f + (brief.camera.zoom - 1f) * if (pace == Pace.QUICK) 0.7f else 1.2f)
                     val pushIn = (n + variant) % 2 == 0
                     Scene.Photo(i.id, if (pushIn) wide else close, if (pushIn) close else wide, u.hold, entrance)
                 }
@@ -277,16 +302,16 @@ object Planner {
                     val p = page(u.items, format, brief.copy(backdrop = Backdrop.NONE, title = null), variant, null)
                     val a = u.items.maxBy { it.quality }.pixels.dominantArgb
                     val deep = (0xFF shl 24) or ((a shr 16 and 0xFF) / 5 shl 16) or ((a shr 8 and 0xFF) / 5 shl 8) or ((a and 0xFF) / 5)
-                    Scene.Spread(if (u.items.size == 1) windowed(p, i) else p.copy(backgroundArgb = deep), 1.05f, u.hold, entrance)
+                    Scene.Spread(if (u.items.size == 1) windowed(p, i, brief.fit) else p.copy(backgroundArgb = deep), 1f + (brief.camera.zoom - 1f) / 2, u.hold, entrance)
                 }
             }
         }
-        return Post.Reel(id, format, brief.look, items.map { it.id }, variant, scenes, brief.sound, brief.title?.let(::overlayTitle))
+        return Post.Reel(id, format, brief.grade, items.map { it.id }, variant, scenes, brief.sound, brief.title?.let { overlayTitle(it, brief) }, brief.titleStays)
     }
 
     /** A lone picture that must not be cropped hard, on an out-of-focus copy of itself. */
-    private fun windowed(p: Page, i: Insight): Page {
-        val r = SmartCrop.window(i.ref.aspect, p.format.aspect)
+    private fun windowed(p: Page, i: Insight, fit: Fit): Page {
+        val r = SmartCrop.window(i.ref.aspect, p.format.aspect, whole = fit == Fit.WHOLE)
         return p.copy(cells = listOf(PageCell(i.id, r, cropFor(i, r, p.format), i.posterMs)), soft = soft(i, p.format, i.posterMs))
     }
 
@@ -313,20 +338,15 @@ object Planner {
         }
     }
 
-    // Video grid
+    // Video collage
 
-    private fun videoGrid(id: String, items: List<Insight>, brief: Brief, variant: Int): Post.VideoGrid {
+    private fun mosaic(id: String, items: List<Insight>, brief: Brief, variant: Int, limits: Limits): Post.Mosaic {
         val format = brief.format ?: Format.STORY
-        val page = page(items, format, brief, variant, brief.title).copy(radius = 0f)
-        val byId = items.associateBy { it.id }
-        val videoCells = page.cells.filter { byId.getValue(it.item).ref.isVideo }
-        val shortest = videoCells.minOf { byId.getValue(it.item).ref.durationMs }
-        val hold = min(shortest, brief.durationSec?.let { it * 1000L } ?: 10_000L).coerceAtLeast(300)
-        val clips = videoCells.map { c ->
-            val i = byId.getValue(c.item)
-            val m = i.moments.firstOrNull()?.middleMs ?: (i.ref.durationMs / 2)
-            c.copy(atMs = (m - hold / 2).coerceIn(0, max(0, i.ref.durationMs - hold)))
-        }
-        return Post.VideoGrid(id, format, brief.look, items.map { it.id }, variant, page, clips, hold, brief.sound)
+        val show = Choreographer.stage(items, brief, format.aspect, variant, limits.videosAtOnce)
+        val shown = show.tracks.flatten().mapTo(LinkedHashSet()) { it.item }
+        val best = items.filter { it.id in shown }.maxBy { it.quality }
+        return Post.Mosaic(id, format, brief.grade, items.map { it.id }.filter { it in shown }, variant, show, background(brief, best),
+            if (brief.backdrop == Backdrop.BLUR) soft(best, format, best.posterMs) else null, brief.title?.let { overlayTitle(it, brief).copy(band = false) },
+            if (brief.titleStays) show.durationMs else min(3000L, show.durationMs), brief.sound, brief.collageSound == CollageSound.ALL)
     }
 }

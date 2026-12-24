@@ -36,6 +36,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.medley.engine.OutputKind
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import kotlinx.coroutines.delay
 import app.medley.engine.Post
 import app.medley.platform.PlatformUi
 import app.medley.platform.RenderState
@@ -46,7 +50,7 @@ import app.medley.studio.StudioState
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun ResultsScreen(s: StudioState, model: StudioModel, renderer: StillRenderer, ui: PlatformUi) {
+fun ResultsScreen(s: StudioState, model: StudioModel, renderer: StillRenderer, ui: PlatformUi, onBackHandler: @Composable (Boolean, () -> Unit) -> Unit, openSettings: () -> Unit) {
     // Holds on to the posts while the screen fades out after going back.
     val last = remember { arrayOf(s.posts) }
     if (s.posts != null) last[0] = s.posts
@@ -57,24 +61,40 @@ fun ResultsScreen(s: StudioState, model: StudioModel, renderer: StillRenderer, u
     val current = posts[pager.currentPage.coerceIn(posts.indices)]
     // Only the post the user has settled on is rendered; flicking past costs nothing.
     val settled = posts[pager.settledPage.coerceIn(posts.indices)]
-    LaunchedEffect(settled, s.saving) { model.show(settled) }
+    LaunchedEffect(settled, s.saving, s.renders[settled.id] == null) {
+        // Wait for the finger to rest: every change while adjusting would start the video over.
+        delay(500)
+        model.show(settled)
+    }
+    var adjusting by remember { mutableStateOf(false) }
+    onBackHandler(true) { if (adjusting) adjusting = false else model.backToTable() }
+    val controls by animateFloatAsState(if (adjusting) 1f else 0f, spring(stiffness = Spring.StiffnessMediumLow))
 
     Column(Modifier.fillMaxSize().background(desk.table).windowInsetsPadding(WindowInsets.safeDrawing)) {
-        QuietButton(stringResource(Res.string.back), model::backToTable, Modifier.padding(horizontal = 8.dp))
+        if (!adjusting) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            QuietButton(stringResource(Res.string.back), model::backToTable)
+            Spacer(Modifier.weight(1f))
+            QuietButton(stringResource(Res.string.settings), openSettings)
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.Bottom) {
             Text(headline(current), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             if (posts.size > 1) Text(stringResource(Res.string.position, pager.currentPage + 1, posts.size), color = desk.quiet, style = MaterialTheme.typography.bodyMedium)
         }
-        HorizontalPager(pager, Modifier.weight(1f).padding(top = 12.dp), contentPadding = PaddingValues(horizontal = 28.dp), pageSpacing = 14.dp,
+        HorizontalPager(pager, Modifier.weight(1f).padding(top = 12.dp), userScrollEnabled = !adjusting, contentPadding = PaddingValues(horizontal = 28.dp), pageSpacing = 14.dp,
             key = { posts.getOrNull(it)?.id ?: it }) { n ->
             val post = posts.getOrNull(n) ?: return@HorizontalPager
             PostCard(post, n == pager.settledPage, s.renders[post.id], refs, model, renderer, ui)
         }
+        if (controls > 0.01f) Box(Modifier.fillMaxWidth().weight(1.35f * controls)) {
+            AdjustPanel(current, s, model, { adjusting = false })
+        }
+        if (adjusting) return@Column
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
             QuietButton(stringResource(Res.string.shuffle), { model.shuffle(current) })
             Spacer(Modifier.weight(1f))
-            Setting(stringResource(Res.string.chip_shape), current.format.label, formatOptions(), { model.restyle(current, format = it) })
-            Setting(stringResource(Res.string.chip_look), stringResource(current.look.text), lookOptions(), { model.restyle(current, look = it) })
+            val b = s.briefs[current.id] ?: s.brief
+            Setting(stringResource(Res.string.chip_shape), current.format.label, formatOptions(), { model.adjust(current, b.copy(format = it)) })
+            SmallButton(stringResource(Res.string.adjust), { adjusting = true })
         }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), Arrangement.spacedBy(10.dp)) {
             SideButton(stringResource(Res.string.share), { model.share(current) }, Modifier.weight(0.7f), enabled = !s.saving)
@@ -86,7 +106,7 @@ fun ResultsScreen(s: StudioState, model: StudioModel, renderer: StillRenderer, u
 @Composable
 private fun headline(p: Post): String = when (p) {
     is Post.Reel -> stringResource(Res.string.title_reel, ((p.durationMs + 500) / 1000).toInt())
-    is Post.VideoGrid -> stringResource(Res.string.title_grid, ((p.durationMs + 500) / 1000).toInt())
+    is Post.Mosaic -> stringResource(Res.string.title_grid, ((p.durationMs + 500) / 1000).toInt())
     is Post.Stills -> if (p.kind == OutputKind.CAROUSEL) stringResource(Res.string.title_carousel, p.pages.size) else stringResource(Res.string.title_collage, p.items.size)
 }
 
@@ -103,13 +123,13 @@ private fun PostCard(post: Post, active: Boolean, render: RenderState?, refs: Ma
                 when (post) {
                     is Post.Stills ->
                         if (post.pages.size > 1) SlidesView(post, slides, refs, model.frames, renderer)
-                        else PageView(post.pages[0], post.look, refs, model.frames, renderer, onSwap = { a, b -> model.swap(post, 0, a, b) }, onPicking = { picking = it })
+                        else PageView(post.pages[0], post.grade, refs, model.frames, renderer, onSwap = { a, b -> model.swap(post, 0, a, b) }, onPicking = { picking = it })
                     else -> {
                         val done = (render as? RenderState.Done)?.file
                         Crossfade(done.takeIf { active }) { file ->
                             if (file != null) ui.Video(file, muted, Modifier.fillMaxSize().clickable { muted = !muted })
                             else if (post is Post.Reel) ReelView(post, active, refs, model.frames, renderer)
-                            else GridView(post as Post.VideoGrid, refs, model.frames, renderer)
+                            else MosaicView(post as Post.Mosaic, active, refs, model.frames, renderer)
                         }
                         if (render is RenderState.Working && active) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().heightIn(min = 4.dp).drawBehind {
                             drawRect(desk.film, alpha = 0.4f); drawRect(desk.panel, Offset.Zero, Size(size.width * render.progress, size.height))
@@ -118,7 +138,7 @@ private fun PostCard(post: Post, active: Boolean, render: RenderState?, refs: Ma
                 }
             }
         }
-        val sound = when (post) { is Post.Reel -> post.sound; is Post.VideoGrid -> post.sound; else -> false } && post.items.any { refs[it]?.isVideo == true }
+        val sound = when (post) { is Post.Reel -> post.sound; is Post.Mosaic -> post.sound; else -> false } && post.items.any { refs[it]?.isVideo == true }
         val hint = when {
             post is Post.Stills && post.pages.size > 1 -> stringResource(Res.string.hint_slide, slides.currentPage + 1, post.pages.size)
             post is Post.Stills -> if (post.pages[0].cells.size < 2) "" else stringResource(if (picking) Res.string.hint_swap_second else Res.string.hint_swap)

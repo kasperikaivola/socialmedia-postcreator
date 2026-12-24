@@ -44,6 +44,10 @@ fun SideButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 
 @Composable
+fun SmallButton(text: String, onClick: () -> Unit) = OutlinedButton({ onClick() }, Modifier.heightIn(min = 44.dp), shape = ButtonShape, border = BorderStroke(1.dp, LocalDesk.current.line),
+    colors = ButtonDefaults.outlinedButtonColors(contentColor = LocalDesk.current.ink), contentPadding = PaddingValues(horizontal = 14.dp)) { Text(text, style = MaterialTheme.typography.labelLarge) }
+
+@Composable
 fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) = TextButton(
     onClick, modifier.heightIn(min = 48.dp), shape = ButtonShape, contentPadding = PaddingValues(horizontal = 12.dp),
 ) { Text(text, style = MaterialTheme.typography.labelLarge, color = LocalDesk.current.ink) }

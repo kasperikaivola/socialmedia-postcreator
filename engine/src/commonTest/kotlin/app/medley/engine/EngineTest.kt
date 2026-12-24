@@ -198,7 +198,9 @@ class EngineTest {
             val brief = Brief(kinds = OutputKind.entries.filter { rnd.nextFloat() < 0.4f }.toSet(), format = Format.entries.randomOrNull(rnd).takeIf { rnd.nextBoolean() },
                 versions = (1 + rnd.nextInt(4)).takeIf { rnd.nextBoolean() }, maxItems = (1 + rnd.nextInt(12)).takeIf { rnd.nextBoolean() },
                 durationSec = (3 + rnd.nextInt(90)).takeIf { rnd.nextBoolean() }, pace = Pace.entries.random(rnd), order = Order.entries.random(rnd).takeIf { rnd.nextBoolean() },
-                backdrop = Backdrop.entries.random(rnd), title = "Hi".takeIf { rnd.nextBoolean() })
+                backdrop = Backdrop.entries.random(rnd), title = "Hi".takeIf { rnd.nextBoolean() }, titlePlace = TitlePlace.entries.random(rnd), fit = Fit.entries.random(rnd), cuts = Cuts.entries.random(rnd),
+                camera = Camera.entries.random(rnd), movement = Movement.entries.random(rnd), energy = Energy.entries.random(rnd), similar = Similar.entries.random(rnd), photosToo = rnd.nextBoolean(),
+                onScreen = (2 + rnd.nextInt(9)).takeIf { rnd.nextBoolean() }, border = rnd.nextFloat() * 0.1f, gap = rnd.nextFloat() * 0.05f, corners = rnd.nextFloat() * 0.1f)
             val drop = items.filter { rnd.nextFloat() < 0.1f }.map { it.id }.toSet()
             val plan = Planner.plan(items, brief, Curator.Overrides(drop = drop))
             val map = items.associateBy { it.id }
@@ -206,6 +208,7 @@ class EngineTest {
                 assertTrue(p.items.none { it in drop })
                 Planner.remake(p, map, brief, p.variant + 1)
                 if (p is Post.Reel) { assertTrue(p.scenes.isNotEmpty()); p.at(0); p.at(p.durationMs + 5) }
+                if (p is Post.Mosaic) for (t in 0..p.durationMs step 100) assertTrue(p.show.frame(t).any { it != null })
             }
         }
     }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -34,10 +35,11 @@ import app.medley.engine.PageCell
 import app.medley.engine.Post
 import app.medley.engine.Scene
 import app.medley.engine.TitleSpec
-import app.medley.engine.Look
+import app.medley.engine.Grade
 import app.medley.render.FrameStore
 import app.medley.render.SOFT_PX
 import app.medley.render.StillRenderer
+import app.medley.render.drawMosaic
 import app.medley.render.drawPage
 import app.medley.render.drawReel
 
@@ -58,7 +60,7 @@ private data class Wanted(val item: String, val atMs: Long?, val soft: Boolean =
 private fun Page.wanted() = cells.map { Wanted(it.item, it.atMs) } + listOfNotNull(soft?.let { Wanted(it.item, it.atMs, true) })
 
 @Composable
-fun PageView(page: Page, look: Look, refs: Map<String, MediaRef>, store: FrameStore, renderer: StillRenderer, modifier: Modifier = Modifier, onSwap: ((Int, Int) -> Unit)? = null, onPicking: (Boolean) -> Unit = {}) {
+fun PageView(page: Page, grade: Grade, refs: Map<String, MediaRef>, store: FrameStore, renderer: StillRenderer, modifier: Modifier = Modifier, onSwap: ((Int, Int) -> Unit)? = null, onPicking: (Boolean) -> Unit = {}) {
     val frames = rememberFrames(page.wanted(), refs, store, if (page.cells.size <= 2) 1080 else 640)
     val titles = rememberTitle(renderer)
     val desk = LocalDesk.current
@@ -89,7 +91,7 @@ fun PageView(page: Page, look: Look, refs: Map<String, MediaRef>, store: FrameSt
     Canvas(modifier.fillMaxSize().clipToBounds().then(touch)) {
         val moving = t.value < 1f
         val shown = if (moving && to == page) to.copy(cells = between(from, to, t.value, refs)) else page
-        drawPage(shown, look, { id, at, soft -> frames[Wanted(id, at, soft)]?.value }, title = titles(page.title, size))
+        drawPage(shown, grade, { id, at, soft -> frames[Wanted(id, at, soft)]?.value }, title = titles(page.title, size))
         picked?.let { page.cells.getOrNull(it) }?.rect?.let { r ->
             val w = 4.dp.toPx()
             drawRect(desk.pencil, Offset(r.left * size.width + w / 2, r.top * size.height + w / 2), Size(r.width * size.width - w, r.height * size.height - w), style = Stroke(w))
@@ -126,28 +128,40 @@ fun ReelView(post: Post.Reel, playing: Boolean, refs: Map<String, MediaRef>, sto
     }
     val frames = rememberFrames(wanted, refs, store, 640)
     val titles = rememberTitle(renderer)
-    val time = remember(post.id, post.scenes) { mutableLongStateOf(0L) }
-    LaunchedEffect(post.scenes, playing) {
-        if (!playing) return@LaunchedEffect
-        val length = post.durationMs * 1_000_000
-        val start = withFrameNanos { it } - time.longValue * 1_000_000
-        while (true) withFrameNanos { time.longValue = (it - start).mod(length) / 1_000_000 }
-    }
+    val time = rememberClock(post.scenes, post.durationMs, playing)
     Canvas(modifier.fillMaxSize().clipToBounds()) {
         drawReel(post, time.longValue, { id, at, soft -> frames[Wanted(id, at, soft)]?.value }, titles(post.title, size))
     }
 }
 
+/** Runs the choreography live: the same tiles, sizes and timing as the file being made. */
 @Composable
-fun GridView(post: Post.VideoGrid, refs: Map<String, MediaRef>, store: FrameStore, renderer: StillRenderer, modifier: Modifier = Modifier) {
-    val starts = post.clips.associate { it.item to it.atMs }
-    val page = remember(post) { post.backdrop.copy(cells = post.backdrop.cells.map { it.copy(atMs = starts[it.item] ?: it.atMs) }) }
-    PageView(page, post.look, refs, store, renderer, modifier)
+fun MosaicView(post: Post.Mosaic, playing: Boolean, refs: Map<String, MediaRef>, store: FrameStore, renderer: StillRenderer, modifier: Modifier = Modifier) {
+    val wanted = remember(post) { post.show.tracks.flatten().map { Wanted(it.item, it.posterMs) } + listOfNotNull(post.soft?.let { Wanted(it.item, it.atMs, true) }) }
+    val frames = rememberFrames(wanted, refs, store, 640)
+    val titles = rememberTitle(renderer)
+    val time = rememberClock(post.show, post.durationMs, playing)
+    Canvas(modifier.fillMaxSize().clipToBounds()) {
+        drawMosaic(post, time.longValue, { id, at, soft -> frames[Wanted(id, at, soft)]?.value }, titles(post.title, size))
+    }
+}
+
+/** Playback position in milliseconds, looping, advanced once per display frame. Read it only while drawing. */
+@Composable
+private fun rememberClock(key: Any, lengthMs: Long, playing: Boolean): MutableLongState {
+    val time = remember(key) { mutableLongStateOf(0L) }
+    LaunchedEffect(key, playing) {
+        if (!playing) return@LaunchedEffect
+        val length = lengthMs * 1_000_000
+        val start = withFrameNanos { it } - time.longValue * 1_000_000
+        while (true) withFrameNanos { time.longValue = (it - start).mod(length) / 1_000_000 }
+    }
+    return time
 }
 
 @Composable
 fun SlidesView(post: Post.Stills, pager: PagerState, refs: Map<String, MediaRef>, store: FrameStore, renderer: StillRenderer, modifier: Modifier = Modifier) {
     HorizontalPager(pager, modifier.fillMaxSize(), beyondViewportPageCount = 1) { n ->
-        post.pages.getOrNull(n)?.let { PageView(it, post.look, refs, store, renderer) }
+        post.pages.getOrNull(n)?.let { PageView(it, post.grade, refs, store, renderer) }
     }
 }

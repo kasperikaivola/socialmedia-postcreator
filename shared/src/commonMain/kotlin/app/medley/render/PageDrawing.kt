@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -23,7 +24,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.sp
-import app.medley.engine.Look
+import app.medley.engine.Grade
 import app.medley.engine.Motion
 import app.medley.engine.NRect
 import app.medley.engine.Page
@@ -31,14 +32,23 @@ import app.medley.engine.PageCell
 import app.medley.engine.Post
 import app.medley.engine.Scene
 import app.medley.engine.TitleSpec
+import kotlin.concurrent.Volatile
+import kotlin.math.min
 
 /*
  * The one place that turns posts into pixels. The preview on screen and the exported file both come
  * through here, at different sizes, on Android and later on iOS. What you see is what gets posted.
  */
 
-private val filters = Look.entries.associateWith { look -> look.matrix?.let { ColorFilter.colorMatrix(ColorMatrix(it)) } }
-val Look.colorFilter: ColorFilter? get() = filters[this]
+/** Filters are built once per grade, not once per tile and frame. Replaced as a whole, so any thread may read. */
+@Volatile private var filters: Map<Grade, ColorFilter?> = emptyMap()
+val Grade.colorFilter: ColorFilter? get() {
+    val known = filters
+    if (this in known) return known[this]
+    val made = matrix?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
+    filters = (if (known.size > 40) emptyMap() else known) + (this to made)
+    return made
+}
 
 /** Looks up the bitmap for an item at a moment (null for photos). Soft frames are a few dozen pixels wide. */
 typealias FrameLookup = (item: String, atMs: Long?, soft: Boolean) -> ImageBitmap?
@@ -46,15 +56,15 @@ typealias FrameLookup = (item: String, atMs: Long?, soft: Boolean) -> ImageBitma
 /** Long side of the tiny copy that becomes an out-of-focus background when stretched. */
 const val SOFT_PX = 40
 
-fun DrawScope.drawPage(page: Page, look: Look, frames: FrameLookup, cells: List<PageCell> = page.cells, title: TextLayoutResult? = null) {
+fun DrawScope.drawPage(page: Page, grade: Grade, frames: FrameLookup, cells: List<PageCell> = page.cells, title: TextLayoutResult? = null) {
     drawRect(Color(page.backgroundArgb))
-    page.soft?.let { s -> frames(s.item, s.atMs, true)?.let { drawSoft(it, s.crop, look) } }
+    page.soft?.let { s -> frames(s.item, s.atMs, true)?.let { drawSoft(it, s.crop, grade) } }
     val radius = page.radius * size.width
     for (c in cells) {
         val image = frames(c.item, c.atMs, false)
         if (image == null) drawRoundRect(PLACEHOLDER, Offset(c.rect.left * size.width, c.rect.top * size.height),
             Size(c.rect.width * size.width, c.rect.height * size.height), CornerRadius(radius))
-        else drawCropped(image, c.crop, c.rect, radius, look.colorFilter)
+        else drawCropped(image, c.crop, c.rect, radius, grade.colorFilter)
     }
     if (title != null && page.title != null) drawTitle(page.title!!, title)
 }
@@ -82,8 +92,8 @@ fun DrawScope.drawCropped(image: ImageBitmap, crop: NRect, dst: NRect, radiusPx:
 }
 
 /** Stretched and dimmed, so it reads as surroundings and not as a second picture. */
-fun DrawScope.drawSoft(image: ImageBitmap, crop: NRect, look: Look) {
-    drawCropped(image, crop, NRect.Full, 0f, look.colorFilter)
+fun DrawScope.drawSoft(image: ImageBitmap, crop: NRect, grade: Grade) {
+    drawCropped(image, crop, NRect.Full, 0f, grade.colorFilter)
     drawRect(Color.Black, alpha = 0.42f)
 }
 
@@ -94,29 +104,48 @@ fun DrawScope.drawReel(post: Post.Reel, timeMs: Long, frames: FrameLookup, title
     drawRect(Color.Black)
     scale(Motion.scale(scene, t)) {
         when (scene) {
-            is Scene.Photo -> frames(scene.item, null, false)?.let { drawCropped(it, Motion.photoCrop(scene, t), NRect.Full, 0f, post.look.colorFilter) }
+            is Scene.Photo -> frames(scene.item, null, false)?.let { drawCropped(it, Motion.photoCrop(scene, t), NRect.Full, 0f, post.grade.colorFilter) }
             is Scene.Clip -> {
-                scene.soft?.let { s -> frames(s.item, s.atMs, true)?.let { drawSoft(it, s.crop, post.look) } }
-                frames(scene.item, scene.startMs + scene.holdMs / 2, false)?.let { drawCropped(it, scene.crop, scene.window, 0f, post.look.colorFilter) }
+                scene.soft?.let { s -> frames(s.item, s.atMs, true)?.let { drawSoft(it, s.crop, post.grade) } }
+                frames(scene.item, scene.startMs + scene.holdMs / 2, false)?.let { drawCropped(it, scene.crop, scene.window, 0f, post.grade.colorFilter) }
             }
-            is Scene.Spread -> drawPage(scene.page, post.look, frames)
+            is Scene.Spread -> drawPage(scene.page, post.grade, frames)
         }
     }
     val light = Motion.brightness(scene, t)
     if (light < 1f) drawRect(Color.Black, alpha = 1f - light)
-    if (index == 0 && title != null && post.title != null) drawTitle(post.title!!, title)
+    if ((index == 0 || post.titleStays) && title != null && post.title != null) drawTitle(post.title!!, title)
 }
 
-fun DrawScope.drawTitle(spec: TitleSpec, layout: TextLayoutResult) {
-    if (spec.overlay) {
+/** One moment of a video collage. Videos show a still from their turn until the real file is ready. */
+fun DrawScope.drawMosaic(post: Post.Mosaic, timeMs: Long, frames: FrameLookup, title: TextLayoutResult?) {
+    drawRect(Color(post.backgroundArgb))
+    post.soft?.let { s -> frames(s.item, s.atMs, true)?.let { drawSoft(it, s.crop, post.grade) } }
+    val tiles = post.show.frame(timeMs)
+    val radius = post.show.corners(timeMs) * size.width
+    for (k in tiles.indices.reversed()) {
+        val t = tiles[k] ?: continue
+        val image = frames(t.turn.item, t.turn.posterMs, false)
+        if (image != null) drawCropped(image, t.crop, t.rect, min(radius, min(t.rect.width * size.width, t.rect.height * size.height) / 2), post.grade.colorFilter)
+        else drawRect(PLACEHOLDER, Offset(t.rect.left * size.width, t.rect.top * size.height), Size(t.rect.width * size.width, t.rect.height * size.height))
+    }
+    val shown = titleAlpha(post, timeMs)
+    if (shown > 0f && title != null && post.title != null) drawTitle(post.title!!, title, shown)
+}
+
+fun titleAlpha(post: Post.Mosaic, timeMs: Long): Float = if (post.titleMs >= post.durationMs) 1f else ((post.titleMs - timeMs) / 350f).coerceIn(0f, 1f)
+
+fun DrawScope.drawTitle(spec: TitleSpec, layout: TextLayoutResult, alpha: Float = 1f) {
+    if (spec.overlay && spec.band) {
         // Just enough shade behind the words to read them on a bright sky.
         val top = (spec.rect.top - 0.16f) * size.height
         drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color.Black.copy(alpha = 0.38f), 0.75f to Color.Black.copy(alpha = 0.38f), 1f to Color.Transparent,
             startY = top, endY = (spec.rect.bottom + 0.14f).coerceAtMost(1f) * size.height),
-            Offset(0f, top), Size(size.width, (spec.rect.bottom + 0.14f).coerceAtMost(1f) * size.height - top))
+            Offset(0f, top), Size(size.width, (spec.rect.bottom + 0.14f).coerceAtMost(1f) * size.height - top), alpha = alpha)
     }
     val y = spec.rect.top * size.height + (spec.rect.height * size.height - layout.size.height) / 2
-    drawText(layout, Color(spec.argb), Offset(spec.rect.left * size.width, y))
+    drawText(layout, Color(spec.argb), Offset(spec.rect.left * size.width, y), alpha = alpha,
+        shadow = if (spec.overlay && !spec.band) Shadow(Color.Black.copy(alpha = 0.75f * alpha), Offset(0f, size.width * 0.003f), size.width * 0.028f) else null)
 }
 
 /** Largest size at which the title fits its box on at most two lines. */

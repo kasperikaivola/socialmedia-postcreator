@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
+import app.medley.engine.Prefs
 import app.medley.platform.CloudSettings
 import app.medley.platform.SettingsStore
 import java.security.KeyStore
@@ -17,6 +18,10 @@ import javax.crypto.spec.GCMParameterSpec
 class SecureSettings(context: Context) : SettingsStore {
     private val prefs by lazy { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     @Volatile private var cached: CloudSettings? = null
+
+    override fun loadPrefs(): Prefs = Prefs.decode(prefs.getString("prefs", null))
+
+    override fun savePrefs(prefs: Prefs) = this.prefs.edit { putString("prefs", prefs.encode()) }
 
     override fun loadCloud(): CloudSettings = cached ?: CloudSettings(
         prefs.getBoolean("cloud", false), prefs.getString("endpoint", "")!!, prefs.getString("model", "")!!, prefs.getString("key", null)?.let(::decrypt).orEmpty(),

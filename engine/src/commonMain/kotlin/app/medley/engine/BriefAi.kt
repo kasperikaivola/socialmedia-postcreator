@@ -14,7 +14,9 @@ object BriefAi {
         appendLine("You turn a request for a social media post into settings. Reply with one JSON object and nothing else.")
         appendLine("Leave out any key the request does not clearly decide. Do not guess.")
         appendLine("Keys:")
-        appendLine("outputs: array of reel|collage|carousel|video_grid")
+        appendLine("outputs: array of reel|collage|carousel|video_grid (video_grid is a moving collage of several videos)")
+        appendLine("movement: mix|spotlight|unfold|shuffle|still, how a video_grid moves")
+        appendLine("energy: gentle|lively|bold")
         appendLine("format: 9:16|3:4|4:5|1:1|1.91:1")
         appendLine("versions: number of alternatives wanted")
         appendLine("maxItems: number of photos or videos to use")
@@ -22,7 +24,7 @@ object BriefAi {
         appendLine("look: natural|warm|cool|vivid|faded|mono")
         appendLine("pace: calm|steady|quick")
         appendLine("order: by_time|best_first|as_picked")
-        appendLine("background: white|black|tint|none")
+        appendLine("background: white|black|tint|blur|none")
         appendLine("subjects: array, only from ${Subjects.names.joinToString("|")}, only if the request wants these pictures")
         appendLine("people: true if people matter most")
         appendLine("title: text to print on the post, only if the request asks for text")
@@ -45,7 +47,7 @@ object BriefAi {
         val outputs: List<String>? = null, val format: String? = null, val versions: Double? = null, val maxItems: Double? = null,
         val seconds: Double? = null, val look: String? = null, val pace: String? = null, val order: String? = null,
         val background: String? = null, val subjects: List<String>? = null, val people: Boolean? = null,
-        val title: String? = null, val sound: Boolean? = null,
+        val title: String? = null, val sound: Boolean? = null, val movement: String? = null, val energy: String? = null,
     )
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
@@ -70,6 +72,8 @@ object BriefAi {
             peopleFirst = r.people ?: base.peopleFirst,
             title = r.title?.trim()?.take(60)?.ifEmpty { null } ?: base.title,
             sound = r.sound ?: base.sound,
+            movement = Movement.entries.named(r.movement) ?: base.movement,
+            energy = Energy.entries.named(r.energy) ?: base.energy,
         )
     }
 }

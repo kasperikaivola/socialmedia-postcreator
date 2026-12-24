@@ -1,6 +1,12 @@
 package app.medley.engine
 
-/** What the user asked for, in a form the planner can act on. Unset fields mean "you decide". */
+import kotlinx.serialization.Serializable
+
+/**
+ * Everything that decides what gets made. The user's settings are a Brief, the request is read on top
+ * of it, and every finished post keeps its own copy that can be adjusted. Unset fields mean "you decide".
+ */
+@Serializable
 data class Brief(
     val kinds: Set<OutputKind> = emptySet(),
     val format: Format? = null,
@@ -17,7 +23,37 @@ data class Brief(
     val peopleFirst: Boolean = false,
     val title: String? = null,
     val sound: Boolean = true,
-)
+
+    // Choosing
+    val similar: Similar = Similar.SKIP_SIMILAR,
+    val skipBlurry: Boolean = true,
+    /** Used when the request names no number. */
+    val collageItems: Int? = null,
+    val slides: Int? = null,
+
+    // Style. Sizes are fractions of the post's width.
+    val lookStrength: Float = 1f,
+    val border: Float = 0.035f,
+    val gap: Float = 0.018f,
+    val corners: Float = 0.012f,
+    val titlePlace: TitlePlace = TitlePlace.BOTTOM,
+    /** Videos: keep the title up all the time instead of only at the start. */
+    val titleStays: Boolean = false,
+
+    // Reels
+    val camera: Camera = Camera.GENTLE,
+    val cuts: Cuts = Cuts.AUTO,
+    val fit: Fit = Fit.AUTO,
+
+    // Video collages
+    val movement: Movement = Movement.MIX,
+    val energy: Energy = Energy.LIVELY,
+    val onScreen: Int? = null,
+    val photosToo: Boolean = false,
+    val collageSound: CollageSound = CollageSound.STAR,
+) {
+    val grade get() = Grade(look, lookStrength)
+}
 
 /**
  * Understands requests without any AI model, in English, German and Portuguese. It runs on every
@@ -25,7 +61,8 @@ data class Brief(
  */
 object BriefParser {
 
-    fun parse(text: String): Brief {
+    /** Reads [text] on top of [defaults]: whatever the text does not mention stays as set. */
+    fun parse(text: String, defaults: Brief = Brief()): Brief {
         val title = findTitle(text)
         // The title's own words must not be read as instructions ("Summer beach" is not a filter).
         val rest = if (title == null) text else text.replace(title, " ")
@@ -40,14 +77,16 @@ object BriefParser {
         fun wants(vararg stems: String) = has(*stems) && !negated(*stems)
 
         val kinds = buildSet {
+            // "A dynamic video collage", "animated collage", "moving mosaic".
+            val moving = has("dynami", "animat", "animier", "moving", "bewegt", "lebendig", "movimento")
             val grid = hasWord("grid", "raster") || has("nebeneinander", "split", "lado a lado", "gleichzeitig") ||
                 "side by side" in s || "lado a lado" in s || "at the same time" in s
             val video = wants("video", "reel", "clip", "film", "movie", "filme", "recap", "montage", "tiktok", "short") ||
                 hasWord("vid", "vids")
             val explicitReel = wants("reel", "recap", "montage", "tiktok", "movie", "filme")
             val collage = wants("collage", "kollage", "colagem", "colagens", "mosai")
-            val videoCollage = Regex("video[ -]?(s )?(collage|kollage|grid|raster|colage)").containsMatchIn(s) ||
-                Regex("(collage|kollage|colagem|grid)( \\w+){0,2} (video|clip)").containsMatchIn(s) && !has("photo", "foto", "picture", "bild")
+            val videoCollage = moving && collage || Regex("video[ -]?(s )?(collage|kollage|grid|raster|colage)").containsMatchIn(s) ||
+                Regex("(collage|kollage|colagem|grid|mosai\\w*)( \\w+){0,3} (video|clip)").containsMatchIn(s) && !has("photo", "foto", "picture", "bild")
             when {
                 videoCollage -> add(OutputKind.VIDEO_GRID)
                 collage || grid -> add(OutputKind.COLLAGE)
@@ -57,12 +96,12 @@ object BriefParser {
             if (explicitReel || (video && isEmpty() && asksForVideoOutput(s, words))) add(OutputKind.REEL)
         }
 
-        return Brief(
-            kinds = kinds,
-            format = findFormat(s, ::has, ::hasWord),
-            versions = findCount(words, VERSION_NOUNS)?.coerceIn(1, 6),
-            maxItems = findCount(words, ITEM_NOUNS)?.coerceIn(1, 40),
-            durationSec = findDuration(s),
+        return defaults.copy(
+            kinds = kinds.ifEmpty { defaults.kinds },
+            format = findFormat(s, ::has, ::hasWord) ?: defaults.format,
+            versions = findCount(words, VERSION_NOUNS)?.coerceIn(1, 6) ?: defaults.versions,
+            maxItems = (findCount(words, ITEM_NOUNS) ?: videoCount(words, kinds))?.coerceIn(1, 40) ?: defaults.maxItems,
+            durationSec = findDuration(s) ?: defaults.durationSec,
             look = when {
                 has("monochrom", "schwarzweiss", "grayscale") || hasWord("sw", "bw") || "preto e branco" in s ||
                     "black and white" in s || "black & white" in s || "schwarz-weiss" in s || "b&w" in s || "schwarz weiss" in s -> Look.MONO
@@ -70,18 +109,18 @@ object BriefParser {
                 has("faded", "vintage", "retro", "film look", "nostalg", "analog") || "film look" in s -> Look.FADED
                 has("warm", "golden", "sunset", "quente", "gemutlich", "cozy", "cosy") -> Look.WARM
                 hasWord("cool", "cold", "kuhl", "kalt", "frio", "fria") || has("moody", "icy") -> Look.COOL
-                else -> Look.NATURAL
+                else -> defaults.look
             },
             pace = when {
                 has("fast", "quick", "upbeat", "energetic", "energisch", "schnell", "dynami", "rapid", "party", "animad", "punchy", "hype") -> Pace.QUICK
                 has("slow", "calm", "relax", "langsam", "ruhig", "calmo", "calma", "lento", "lenta", "gentle", "dreamy", "chill", "suave") -> Pace.CALM
-                else -> Pace.STEADY
+                else -> defaults.pace
             },
             order = when {
                 has("chronolog", "cronolog", "timeline") || "in order" in s -> Order.BY_TIME
                 "best first" in s || "beste zuerst" in s || "strongest first" in s -> Order.BEST_FIRST
                 "my order" in s || "as picked" in s || "order i picked" in s || "meine reihenfolge" in s -> Order.AS_PICKED
-                else -> null
+                else -> defaults.order
             },
             backdrop = when {
                 Regex("(black|schwarz\\w*|dark|dunkl\\w*|pret[ao]) (background|border|frame|hintergrund|rand|rahmen|fundo|borda)").containsMatchIn(s) ||
@@ -90,14 +129,28 @@ object BriefParser {
                     has("borderless", "rahmenlos", "randlos") -> Backdrop.NONE
                 Regex("(colou?red|matching|tinted|farbig\\w*|passend\\w*) (background|border|frame|hintergrund|rand|rahmen)").containsMatchIn(s) ||
                     "fundo colorido" in s -> Backdrop.TINT
-                else -> Backdrop.WHITE
+                Regex("(blur\\w*|unscharf\\w*|verschwommen\\w*) (background|border|frame|hintergrund|rand|rahmen)").containsMatchIn(s) || "fundo desfocado" in s -> Backdrop.BLUR
+                Regex("(white|weiss\\w*) (background|border|frame|hintergrund|rand|rahmen)").containsMatchIn(s) || "fundo branco" in s -> Backdrop.WHITE
+                else -> defaults.backdrop
             },
             subjects = Subjects.find(words.filterIndexed { i, _ -> (1..2).none { d -> words.getOrNull(i - d) in NEGATIONS } }),
-            peopleFirst = has("people", "face", "portrait", "friend", "family", "selfie", "everyone", "leute", "mensch", "gesicht",
+            peopleFirst = defaults.peopleFirst || has("people", "face", "portrait", "friend", "family", "selfie", "everyone", "leute", "mensch", "gesicht",
                 "freund", "familie", "pessoa", "amig", "rosto", "smil", "lachel", "kids", "kinder", "crianca", "baby"),
-            title = title,
-            sound = !(has("mute", "silent", "stumm", "lautlos", "tonlos", "mudo") ||
+            title = title ?: defaults.title,
+            sound = defaults.sound && !(has("mute", "silent", "stumm", "lautlos", "tonlos", "mudo") ||
                 negated("sound", "audio", "ton", "som", "gerausch", "noise")),
+            movement = when {
+                hasWord("still", "static", "statisch", "starr", "parado") -> Movement.STILL
+                has("spotlight") -> Movement.SPOTLIGHT
+                has("unfold", "entfalt") -> Movement.UNFOLD
+                hasWord("shuffle", "shuffling", "flying", "fliegend") -> Movement.SHUFFLE
+                else -> defaults.movement
+            },
+            energy = when {
+                has("wild", "crazy", "excit", "aufregend", "verruckt", "spannend", "explosiv", "louc", "empolgant", "bold") -> Energy.BOLD
+                has("gentle", "calm", "sanft", "ruhig", "suave", "calmo", "calma", "slow", "langsam", "lento") -> Energy.GENTLE
+                else -> defaults.energy
+            },
         )
     }
 
@@ -126,6 +179,12 @@ object BriefParser {
             if (nouns === ITEM_NOUNS && words.getOrNull(i - 1)?.startsWith("best") == true) return n
         }
         return null
+    }
+
+    /** "A collage of 9 videos" is about the material, "make 3 videos" about the results. */
+    private fun videoCount(words: List<String>, kinds: Set<OutputKind>): Int? {
+        val n = findCount(words, listOf("video", "vid")) ?: return null
+        return n.takeIf { OutputKind.VIDEO_GRID in kinds || OutputKind.COLLAGE in kinds || words.any { it in setOf("of", "from", "aus", "von", "mit", "with", "de", "com") } }
     }
 
     private val UNITS = setOf("s", "sec", "secs", "second", "seconds", "sek", "sekunden", "sekunde", "seg", "segundos", "min", "minute", "minutes", "minuten")

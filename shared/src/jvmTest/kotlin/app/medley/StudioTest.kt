@@ -42,14 +42,14 @@ class StudioTest {
         val refs = lib.describe(listOf("r", "b")).associateBy { it.id }
         val post = Planner.plan(refs.values.map { lib.inspect(it) }, Brief(setOf(OutputKind.COLLAGE), backdrop = Backdrop.WHITE)).posts[0] as Post.Stills
         val page = post.pages[0]
-        val px = renderer.render(page, Look.NATURAL, lib, refs).toPixelMap()
+        val px = renderer.render(page, Grade.None, lib, refs).toPixelMap()
         assertEquals(1080 to 1350, px.width to px.height)
         assertEquals(1f, px[4, 4].green, 0.01f) // white margin
         for (c in page.cells) {
             val p = px[(c.rect.centerX * 1080).toInt(), (c.rect.centerY * 1350).toInt()]
             if (c.item == "r") assertTrue(p.red > 0.98f && p.blue < 0.02f) else assertTrue(p.blue > 0.98f && p.red < 0.02f)
         }
-        val mono = renderer.render(page, Look.MONO, lib, refs).toPixelMap()
+        val mono = renderer.render(page, Grade(Look.MONO), lib, refs).toPixelMap()
         val m = mono[(page.cells[0].rect.centerX * 1080).toInt(), (page.cells[0].rect.centerY * 1350).toInt()]
         assertTrue(abs(m.red - m.green) < 0.02f && abs(m.green - m.blue) < 0.02f)
     }
@@ -104,5 +104,58 @@ class StudioTest {
         }
         assertEquals(OutputKind.CAROUSEL, posts { "{\"outputs\":[\"carousel\"]}" }.single().kind)
         assertTrue(posts { null }.isNotEmpty())
+    }
+
+    private suspend fun ready(names: List<String>): StudioModel {
+        val m = StudioModel(desktopPlatform(DesktopLibrary(names.associateWith { noisy(it.hashCode()) }))); m.renderer = renderer
+        m.add(names); m.until { it.ready && it.plan != null }; return m
+    }
+
+    @Test fun settingsShapeWhatIsMadeAndTheRequestStillWins() = runBlocking(main) {
+        val m = ready((0..5).map { "p$it" })
+        m.setPrefs(Prefs(Brief(kinds = setOf(OutputKind.COLLAGE), look = Look.MONO, backdrop = Backdrop.BLACK, collageItems = 3)))
+        m.makePosts()
+        val a = m.until { it.posts != null }.posts!!.single() as Post.Stills
+        assertEquals(3, a.items.size); assertEquals(Look.MONO, a.grade.look); assertEquals(0xFF000000.toInt(), a.pages[0].backgroundArgb)
+        m.backToTable(); m.write("carousel, warm"); m.makePosts()
+        val b = m.until { it.posts != null }.posts!!.single()
+        assertEquals(OutputKind.CAROUSEL, b.kind); assertEquals(Look.WARM, b.grade.look)
+    }
+
+    @Test fun onePostCanBeAdjustedWithoutTouchingTheOthers() = runBlocking(main) {
+        val m = ready((0..7).map { "p$it" }); m.write("2 collages of 4 photos"); m.makePosts()
+        val (one, two) = m.until { it.posts != null }.posts!!
+        fun now() = m.state.value.posts!![0] as Post.Stills
+        val layout = one.let { it as Post.Stills }.pages[0].cells.map { it.rect }
+        m.shuffle(one); m.until { it.posts!![0].variant == 1 }
+        val shuffled = now().pages[0].cells.map { it.rect }
+        m.adjust(now(), m.state.value.briefs.getValue(one.id).copy(look = Look.VIVID, lookStrength = 0.5f)); m.until { it.posts!![0].grade == Grade(Look.VIVID, 0.5f) }
+        assertEquals(shuffled, now().pages[0].cells.map { it.rect }) // colours alone keep the layout
+        m.adjust(now(), m.state.value.briefs.getValue(one.id).copy(border = 0.1f)); m.until { (it.posts!![0] as Post.Stills).pages[0].cells.minOf { c -> c.rect.left } > 0.09f }
+        assertEquals(two, m.state.value.posts!![1]); assertNotEquals(layout, shuffled)
+        val gone = now().items[0]
+        m.useInPost(now(), gone); m.until { gone !in it.posts!![0].items }
+        m.useInPost(now(), gone); m.until { gone in it.posts!![0].items }
+        Unit
+    }
+
+    @Test fun aPostsStyleCanBecomeTheDefault() = runBlocking(main) {
+        val m = ready((0..5).map { "p$it" }); m.write("collage titled Hello, black and white"); m.makePosts()
+        val p = m.until { it.posts != null }.posts!![0]
+        m.keepAsDefault(p)
+        val d = m.state.value.prefs.defaults
+        assertEquals(Look.MONO, d.look); assertNull(d.title); assertTrue(d.kinds.isEmpty())
+    }
+
+    @Test fun settingsSurviveSavingAndDamage() {
+        val p = Prefs(Brief(look = Look.FADED, movement = Movement.SHUFFLE, onScreen = 7, kinds = setOf(OutputKind.REEL)), ExportPrefs(fps = 60, hevc = true), onDeviceAi = false)
+        assertEquals(p, Prefs.decode(p.encode())); assertEquals(Prefs(), Prefs.decode("{oops")); assertEquals(Prefs(), Prefs.decode(null))
+        assertEquals(Prefs(ExportPrefs(fps = 60).let { Brief() }, ExportPrefs(fps = 60)), Prefs.decode("{\"export\":{\"fps\":60,\"unknown\":1},\"defaults\":{\"look\":\"NEON\"}}"))
+    }
+
+    @Test fun videosMakeAMovingCollage() = runBlocking(main) {
+        val m = ready((0..10).map { "clip$it" }); m.write("collage of all my videos"); m.makePosts()
+        val p = m.until { it.posts != null }.posts!!.single() as Post.Mosaic
+        assertEquals(11, p.items.size); assertEquals(9, p.show.tracks.size)
     }
 }

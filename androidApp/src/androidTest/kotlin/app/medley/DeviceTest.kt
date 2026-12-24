@@ -42,6 +42,8 @@ class DeviceTest {
     private val platform = androidPlatform(context)
     // Emulators without a GPU need minutes for what a phone does in seconds.
     private val exporter = Media3Exporter(context, AndroidMediaLibrary(context), stallMs = 600_000)
+    /** Pass -e width 540 to save time on an emulator. */
+    private val export = ExportPrefs(videoWidth = InstrumentationRegistry.getArguments().getString("width")?.toInt() ?: 1080)
     private val out = context.getExternalFilesDir("results")!!
     private lateinit var insights: List<Insight>
     private val refs get() = insights.associate { it.id to it.ref }
@@ -69,16 +71,26 @@ class DeviceTest {
 
     @Test fun a_collage() = runBlocking {
         val post = plan(Brief(setOf(OutputKind.COLLAGE), title = "Small wonders", backdrop = Backdrop.TINT)) as Post.Stills
-        val (image, time) = measureTimedValue { renderer.render(post.pages[0], post.look, platform.library, refs) }
+        val (image, time) = measureTimedValue { renderer.render(post.pages[0], post.grade, platform.library, refs) }
         log("Collage rendered in $time")
-        platform.outbox.writeImage(image, "collage").keep("collage.jpg")
+        platform.outbox.writeImage(image, "collage", 95).keep("collage.jpg")
     }
 
     @Test fun b_reel() = runBlocking { check(plan(Brief(setOf(OutputKind.REEL), durationSec = 7, pace = Pace.QUICK, look = Look.WARM, title = "Small wonders")), "reel", sound = true) }
 
     @Test fun c_calmSilentSquareReel() = runBlocking { check(plan(Brief(setOf(OutputKind.REEL), format = Format.SQUARE, durationSec = 5, pace = Pace.CALM, look = Look.MONO, sound = false)), "calm", sound = false) }
 
-    @Test fun d_videoGrid() = runBlocking { check(plan(Brief(setOf(OutputKind.VIDEO_GRID), format = Format.SQUARE, durationSec = 3, title = "At once")), "grid", sound = true) }
+    /** Opens on one video, unfolds, changes stars and arrangement. Sound follows the star. */
+    @Test fun d_videoCollage() = runBlocking {
+        insights = insights.filter { it.ref.isVideo }
+        check(plan(Brief(setOf(OutputKind.VIDEO_GRID), durationSec = 8, pace = Pace.QUICK, energy = Energy.BOLD, title = "One day")), "collage", sound = true)
+    }
+
+    /** More videos than tiles, so they take turns; a repeated short clip; colours; a blurred background; no sound. */
+    @Test fun d_videoCollageTakingTurns() = runBlocking {
+        insights = insights.filter { it.ref.isVideo }
+        check(plan(Brief(setOf(OutputKind.VIDEO_GRID), format = Format.SQUARE, durationSec = 7, pace = Pace.QUICK, movement = Movement.SHUFFLE, onScreen = 3, look = Look.VIVID, backdrop = Backdrop.BLUR, corners = 0.03f, border = 0.06f, sound = false)), "turns", sound = false)
+    }
 
     @Test fun e_photosOnlyReelHasNoSoundTrack() = runBlocking {
         insights = insights.filter { !it.ref.isVideo }
@@ -88,8 +100,8 @@ class DeviceTest {
     private fun plan(b: Brief) = Planner.plan(insights, b).posts.first()
 
     private suspend fun check(post: Post, name: String, sound: Boolean) {
-        val wanted = when (post) { is Post.Reel -> { post.scenes.forEach { log("  $it") }; post.durationMs }; is Post.VideoGrid -> post.durationMs; else -> error("not a video") }
-        val (end, time) = measureTimedValue { exporter.render(post, refs, renderer.source(platform.library, refs)).first { it !is RenderState.Working } }
+        val wanted = when (post) { is Post.Reel -> { post.scenes.forEach { log("  $it") }; post.durationMs }; is Post.Mosaic -> { post.show.tracks.forEach { log("  track $it") }; post.show.poses.forEach { log("  $it") }; post.durationMs }; else -> error("not a video") }
+        val (end, time) = measureTimedValue { exporter.render(post, refs, renderer.source(platform.library, refs), export).first { it !is RenderState.Working } }
         assertTrue("$end", end is RenderState.Done)
         val file = (end as RenderState.Done).file
         log("$name: ${wanted}ms of video in $time, ${File(file.path).length() / 1024} KB")
@@ -99,7 +111,7 @@ class DeviceTest {
             val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)!!.toInt(); val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)!!.toInt()
             assertEquals(post.format.aspect, if (turned) h.toFloat() / w else w.toFloat() / h, 0.01f)
             log("$name: encoded at ${w}x$h, rotated=$turned")
-            assertTrue("Lost resolution: ${w}x$h", minOf(w, h) >= minOf(post.format.width, post.format.height))
+            assertTrue("Lost resolution: ${w}x$h", minOf(w, h) >= minOf(export.videoSize(post.format).first, export.videoSize(post.format).second))
             val length = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
             assertTrue("length $length, wanted $wanted", abs(length - wanted) < 150)
         }

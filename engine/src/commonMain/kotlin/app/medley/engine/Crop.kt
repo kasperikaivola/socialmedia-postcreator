@@ -8,9 +8,9 @@ object SmartCrop {
     fun crop(srcAspect: Float, targetAspect: Float, focus: NRect): NRect {
         val w: Float; val h: Float
         if (srcAspect > targetAspect) { h = 1f; w = targetAspect / srcAspect } else { w = 1f; h = srcAspect / targetAspect }
-        val left = (focus.centerX - w / 2).coerceIn(0f, 1f - w)
+        val left = (focus.centerX - w / 2).coerceIn(0f, max(0f, 1f - w))
         // Sit the subject slightly above centre, the way a photographer would frame it.
-        val top = (focus.centerY - h * 0.46f).coerceIn(0f, 1f - h)
+        val top = (focus.centerY - h * 0.46f).coerceIn(0f, max(0f, 1f - h))
         return NRect(left, top, left + w, top + h)
     }
 
@@ -27,21 +27,22 @@ object SmartCrop {
 
     /**
      * Where to put a picture that would lose its subject if it filled the canvas: as large as possible,
-     * centred, trimmed no further than 5:4 or 4:5.
+     * centred, trimmed no further than 5:4 or 4:5, or not at all if the [whole] picture is wanted.
      */
-    fun window(srcAspect: Float, canvasAspect: Float): NRect = if (srcAspect > canvasAspect) {
-        val shape = max(min(srcAspect, 1.25f), canvasAspect); val h = canvasAspect / shape
+    fun window(srcAspect: Float, canvasAspect: Float, whole: Boolean = false): NRect = if (srcAspect > canvasAspect) {
+        val shape = max(min(srcAspect, if (whole) 3f else 1.25f), canvasAspect); val h = canvasAspect / shape
         NRect(0f, (1f - h) / 2, 1f, (1f + h) / 2)
     } else {
-        val shape = min(max(srcAspect, 0.8f), canvasAspect); val w = shape / canvasAspect
+        val shape = min(max(srcAspect, if (whole) 0.33f else 0.8f), canvasAspect); val w = shape / canvasAspect
         NRect((1f - w) / 2, 0f, (1f + w) / 2, 1f)
     }
 
     /** Shrinks [r] around the point nearest to the focus, for a slow push-in. */
     fun zoom(r: NRect, focus: NRect, amount: Float): NRect {
+        if (amount <= 1f) return r
         val w = r.width / amount; val h = r.height / amount
-        val left = (focus.centerX - w / 2).coerceIn(r.left, r.right - w)
-        val top = (focus.centerY - h / 2).coerceIn(r.top, r.bottom - h)
+        val left = (focus.centerX - w / 2).coerceIn(r.left, max(r.left, r.right - w))
+        val top = (focus.centerY - h / 2).coerceIn(r.top, max(r.top, r.bottom - h))
         return NRect(left, top, left + w, top + h)
     }
 }

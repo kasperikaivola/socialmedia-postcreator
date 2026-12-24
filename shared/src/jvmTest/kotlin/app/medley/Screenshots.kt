@@ -2,6 +2,8 @@ package app.medley
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -9,7 +11,6 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.medley.engine.Face
 import app.medley.engine.NRect
-import app.medley.engine.Skip
 import app.medley.engine.Label
 import app.medley.studio.StudioModel
 import app.medley.ui.MedleyApp
@@ -32,7 +33,7 @@ class Screenshots {
         val out = File("build/screenshots").apply { mkdirs() }
         val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
         Dispatchers.setMain(main)
-        val pictures = folder(dir).let { p -> p + ("clip_temple" to p.values.elementAt(7)) + ("clip_bike" to p.values.elementAt(10)) }
+        val pictures = folder(dir).let { p -> p + (0..11).associate { "clip_$it" to p.values.elementAt(it) } }
         runBlocking(main) {
             val owner = object : LifecycleOwner { override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED } }
             val library = DesktopLibrary(pictures) { i -> if ("astronaut" in i.id) i.copy(faces = listOf(Face(NRect(0.33f, 0.1f, 0.55f, 0.36f), 0.9f, 0.9f)), labels = listOf(Label("Person", 0.9f))) else i }
@@ -48,18 +49,19 @@ class Screenshots {
             shoot("1-empty", 300)
             model.add(pictures.keys.toList())
             shoot("2-table", 2500)
-            println("skipped " + model.state.value.plan?.selection?.skipped)
             model.write("An upbeat 15 second reel and a collage of the best 5 titled \"Small wonders\"")
             shoot("3-request")
             model.makePosts()
             shoot("4-reel", 2600)
-            shoot("4b-reel", 3000)
-            val s = model.state.value
-            println(s.posts!!.joinToString("\n"))
             model.backToTable(); model.write("collage of 6 titled Small wonders"); shoot(null, 800)
             model.makePosts(); shoot("5-collage", 2500)
-            model.shuffle(model.state.value.posts!![0]); shoot("6-shuffling", 150); shoot("7-shuffled")
-            model.backToTable(); model.write("carousel, warm"); shoot(null, 800); model.makePosts(); shoot("8-carousel", 2500)
+            suspend fun tap(x: Float, y: Float) { val at = Offset(x * 2, y * 2); scene.sendPointerEvent(PointerEventType.Press, at); shoot(null, 100); scene.sendPointerEvent(PointerEventType.Release, at); shoot(null, 900) }
+            tap(355f, 787f); shoot("6-adjust")
+            model.backToTable(); model.write("exciting video collage titled One day"); shoot(null, 800); model.makePosts(); shoot(null, 300)
+            repeat(12) { shoot("7-mosaic-${(it + 10)}", 850) }
+            tap(355f, 787f); shoot("8-adjust-mosaic")
+            model.backToTable(); shoot(null, 900); tap(368f, 30f); shoot("9-settings")
+            tap(120f, 500f); shoot("9b-settings", 600)
             scene.close()
         }
     }

@@ -7,7 +7,7 @@ import kotlin.math.cos
 data class PageCell(val item: String, val rect: NRect, val crop: NRect, val atMs: Long? = null)
 
 /** [overlay] titles sit on the picture; others have their own strip of background. */
-data class TitleSpec(val text: String, val rect: NRect, val argb: Int, val overlay: Boolean)
+data class TitleSpec(val text: String, val rect: NRect, val argb: Int, val overlay: Boolean, /** Shade a band behind the text; otherwise the letters cast a shadow. */ val band: Boolean = true)
 
 /** A finished still, as data. Sizes in [radius] are fractions of the canvas width. */
 data class Page(
@@ -51,20 +51,20 @@ sealed interface Post {
     val id: String
     val kind: OutputKind
     val format: Format
-    val look: Look
+    val grade: Grade
     val items: List<String>
     val variant: Int
 
     /** A collage (one page) or a carousel (several). */
     data class Stills(
-        override val id: String, override val kind: OutputKind, override val format: Format, override val look: Look,
+        override val id: String, override val kind: OutputKind, override val format: Format, override val grade: Grade,
         override val items: List<String>, override val variant: Int, val pages: List<Page>,
     ) : Post
 
     data class Reel(
-        override val id: String, override val format: Format, override val look: Look,
+        override val id: String, override val format: Format, override val grade: Grade,
         override val items: List<String>, override val variant: Int,
-        val scenes: List<Scene>, val sound: Boolean, val title: TitleSpec?,
+        val scenes: List<Scene>, val sound: Boolean, val title: TitleSpec?, val titleStays: Boolean = false,
     ) : Post {
         override val kind get() = OutputKind.REEL
         val durationMs: Long get() = scenes.sumOf { it.holdMs }
@@ -77,13 +77,14 @@ sealed interface Post {
         }
     }
 
-    /** Videos playing side by side. [backdrop] holds everything that does not move. */
-    data class VideoGrid(
-        override val id: String, override val format: Format, override val look: Look,
+    /** A moving video collage; see [Choreographer]. */
+    data class Mosaic(
+        override val id: String, override val format: Format, override val grade: Grade,
         override val items: List<String>, override val variant: Int,
-        val backdrop: Page, val clips: List<PageCell>, val durationMs: Long, val sound: Boolean,
+        val show: Show, val backgroundArgb: Int, val soft: PageCell?, val title: TitleSpec?, val titleMs: Long, val sound: Boolean, val everyone: Boolean,
     ) : Post {
         override val kind get() = OutputKind.VIDEO_GRID
+        val durationMs get() = show.durationMs
     }
 }
 

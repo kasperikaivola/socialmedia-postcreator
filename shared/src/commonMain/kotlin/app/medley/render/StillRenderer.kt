@@ -12,7 +12,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
-import app.medley.engine.Look
+import app.medley.engine.Grade
 import app.medley.engine.MediaRef
 import app.medley.engine.NRect
 import app.medley.engine.Page
@@ -52,13 +52,13 @@ class StillRenderer(private val resolver: FontFamily.Resolver, private val famil
         fitTitle(TextMeasurer(resolver, LocaleList.current, density, LayoutDirection.Ltr, cacheSize = 0), family, spec, width, height)
 
     fun source(library: MediaLibrary, items: Map<String, MediaRef>): PageSource = object : PageSource {
-        override suspend fun page(page: Page, look: Look) = render(page, look, library, items)
-        override suspend fun surround(clip: Scene.Clip, look: Look, width: Int, height: Int): ImageBitmap? {
+        override suspend fun page(page: Page, grade: Grade, width: Int, height: Int) = render(page, grade, library, items, width, height)
+        override suspend fun surround(clip: Scene.Clip, grade: Grade, width: Int, height: Int): ImageBitmap? {
             val s = clip.soft ?: return null
             val image = library.frame(items.getValue(s.item), SOFT_PX, s.atMs, forExport = true) ?: return null
             val soft = soften(image)
             return canvas(width, height) {
-                drawSoft(soft, s.crop, look)
+                drawSoft(soft, s.crop, grade)
                 val w = clip.window
                 drawRect(Color.Black, Offset(w.left * size.width, w.top * size.height), Size(w.width * size.width, w.height * size.height), blendMode = BlendMode.Clear)
             }
@@ -68,16 +68,15 @@ class StillRenderer(private val resolver: FontFamily.Resolver, private val famil
         }
     }
 
-    suspend fun render(page: Page, look: Look, library: MediaLibrary, items: Map<String, MediaRef>): ImageBitmap = withContext(Dispatchers.Default) {
-        val w = page.format.width; val h = page.format.height
+    suspend fun render(page: Page, grade: Grade, library: MediaLibrary, items: Map<String, MediaRef>, w: Int = page.format.width, h: Int = page.format.height): ImageBitmap = withContext(Dispatchers.Default) {
         // One picture in memory at a time: nine full-size photos at once would be hundreds of megabytes.
         val soft = page.soft?.let { s -> items[s.item]?.let { library.frame(it, SOFT_PX, s.atMs, forExport = true)?.let(::soften) } }
-        val out = canvas(w, h) { drawPage(page, look, { _, _, _ -> soft }, cells = emptyList()) }
+        val out = canvas(w, h) { drawPage(page, grade, { _, _, _ -> soft }, cells = emptyList()) }
         val canvas = Canvas(out); val size = Size(w.toFloat(), h.toFloat())
         for (c in page.cells) {
             val ref = items[c.item] ?: continue
             val image = library.frame(ref, sourceSize(c, ref, w, h), c.atMs, forExport = true) ?: error("Could not open one of the pictures")
-            CanvasDrawScope().draw(density, LayoutDirection.Ltr, canvas, size) { drawCropped(image, c.crop, c.rect, page.radius * w, look.colorFilter) }
+            CanvasDrawScope().draw(density, LayoutDirection.Ltr, canvas, size) { drawCropped(image, c.crop, c.rect, page.radius * w, grade.colorFilter) }
         }
         page.title?.let { t -> CanvasDrawScope().draw(density, LayoutDirection.Ltr, canvas, size) { drawTitle(t, title(t, size.width, size.height)) } }
         out

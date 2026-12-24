@@ -4,7 +4,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import app.medley.engine.Insight
-import app.medley.engine.Look
+import app.medley.engine.Limits
+import app.medley.engine.Prefs
+import app.medley.engine.ExportPrefs
+import app.medley.engine.Grade
 import app.medley.engine.MediaRef
 import app.medley.engine.Page
 import app.medley.engine.Post
@@ -24,6 +27,8 @@ class Platform(
     val cloudModel: LanguageModel,
     val settings: SettingsStore,
     val ui: PlatformUi,
+    /** Asked off the main thread: looking up the phone's decoders takes a moment. */
+    val limits: () -> Limits = { Limits() },
 )
 
 interface MediaLibrary {
@@ -50,10 +55,10 @@ data class OutputFile(val path: String, val isVideo: Boolean)
 
 /** Draws still pages for the exporter, with the same code as the on-screen preview. */
 interface PageSource {
-    suspend fun page(page: Page, look: Look): ImageBitmap
+    suspend fun page(page: Page, grade: Grade, width: Int, height: Int): ImageBitmap
 
     /** For a clip that does not fill the canvas: everything around it, with a transparent hole where the clip shows. */
-    suspend fun surround(clip: Scene.Clip, look: Look, width: Int, height: Int): ImageBitmap?
+    suspend fun surround(clip: Scene.Clip, grade: Grade, width: Int, height: Int): ImageBitmap?
 
     /** The title alone on a transparent canvas, to lay over moving pictures. */
     fun titleLayer(title: TitleSpec, width: Int, height: Int): ImageBitmap
@@ -61,11 +66,11 @@ interface PageSource {
 
 interface VideoExporter {
     /** Cancelling the collector cancels the export. */
-    fun render(post: Post, items: Map<String, MediaRef>, pages: PageSource): Flow<RenderState>
+    fun render(post: Post, items: Map<String, MediaRef>, pages: PageSource, export: ExportPrefs): Flow<RenderState>
 }
 
 interface Outbox {
-    suspend fun writeImage(image: ImageBitmap, name: String): OutputFile
+    suspend fun writeImage(image: ImageBitmap, name: String, quality: Int): OutputFile
     suspend fun saveToGallery(files: List<OutputFile>)
     fun share(files: List<OutputFile>)
 }
@@ -82,6 +87,8 @@ data class CloudSettings(val enabled: Boolean = false, val endpoint: String = ""
 }
 
 interface SettingsStore {
+    fun loadPrefs(): Prefs
+    fun savePrefs(prefs: Prefs)
     fun loadCloud(): CloudSettings
     fun saveCloud(settings: CloudSettings)
 }

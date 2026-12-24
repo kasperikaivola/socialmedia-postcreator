@@ -1,5 +1,7 @@
 package app.medley.engine
 
+import kotlinx.serialization.Serializable
+
 import kotlin.math.max
 import kotlin.math.min
 
@@ -107,7 +109,31 @@ enum class Pace(val photoMs: Long, val clipMs: Long, val capMs: Long) {
 
 enum class Order { BY_TIME, BEST_FIRST, AS_PICKED }
 
-enum class Backdrop { WHITE, BLACK, TINT, NONE }
+enum class Backdrop { WHITE, BLACK, TINT, BLUR, NONE }
+
+/** Which shots of the same thing to leave out. */
+enum class Similar { KEEP_ALL, SKIP_COPIES, SKIP_SIMILAR }
+
+enum class TitlePlace { TOP, MIDDLE, BOTTOM }
+
+/** Camera movement over photos in a reel. */
+enum class Camera(val zoom: Float) { STILL(1f), GENTLE(1.10f), STRONG(1.24f) }
+
+enum class Cuts { AUTO, HARD, PUNCH, FADE }
+
+/** Pictures whose shape does not suit the post: decide case by case, always fill, or always show all of it. */
+enum class Fit { AUTO, FILL, WHOLE }
+
+/** How a video collage moves. */
+enum class Movement { MIX, SPOTLIGHT, UNFOLD, SHUFFLE, STILL }
+
+/** [star] is how far the featured tile may outgrow the others, [bounce] the overshoot, [punch] the zoom when it takes over. */
+enum class Energy(val star: Float, val bounce: Float, val punch: Float) {
+    GENTLE(1.9f, 0f, 0f), LIVELY(3.4f, 0.9f, 0.08f), BOLD(5.5f, 1.7f, 0.17f)
+}
+
+/** Whose sound a video collage plays. */
+enum class CollageSound { STAR, ALL }
 
 /**
  * Colour treatment, as a row-major 4x5 matrix with offsets in 0..255.
@@ -132,6 +158,20 @@ enum class Look(val matrix: FloatArray?) {
         0.03f, 0.07f, 0.76f, 0f, 28f,
         0f, 0f, 0f, 1f, 0f)),
     MONO(saturate(0f, contrast = 1.08f));
+}
+
+/** A [look] at a chosen strength. */
+@Serializable
+data class Grade(val look: Look = Look.NATURAL, val strength: Float = 1f) {
+    /** Null when nothing changes. */
+    val matrix: FloatArray? get() {
+        val m = look.matrix ?: return null
+        if (strength <= 0.01f) return null
+        if (strength >= 0.99f) return m
+        return FloatArray(20) { i -> val identity = if (i % 6 == 0) 1f else 0f; identity + (m[i] - identity) * strength }
+    }
+
+    companion object { val None = Grade() }
 }
 
 private fun saturate(s: Float, contrast: Float): FloatArray {

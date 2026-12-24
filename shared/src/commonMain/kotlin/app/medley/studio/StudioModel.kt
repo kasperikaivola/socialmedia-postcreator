@@ -9,7 +9,9 @@ import app.medley.engine.BriefParser
 import app.medley.engine.Curator
 import app.medley.engine.Format
 import app.medley.engine.Insight
+import app.medley.engine.Grade
 import app.medley.engine.Look
+import app.medley.engine.Prefs
 import app.medley.engine.MediaRef
 import app.medley.engine.OutputKind
 import app.medley.engine.Pace
@@ -53,7 +55,7 @@ data class Tweaks(
     fun over(b: Brief) = b.copy(kinds = kinds ?: b.kinds, format = format ?: b.format, look = look ?: b.look, pace = pace ?: b.pace, durationSec = seconds ?: b.durationSec)
 }
 
-enum class Notice { SAVED, SAVE_FAILED, UNREADABLE }
+enum class Notice { DEFAULTS_SAVED, SAVED, SAVE_FAILED, UNREADABLE }
 
 @Immutable
 data class StudioState(
@@ -74,6 +76,9 @@ data class StudioState(
     val saving: Boolean = false,
     val notice: Notice? = null,
     val cloud: CloudSettings = CloudSettings(),
+    val prefs: Prefs = Prefs(),
+    /** Every post keeps the settings it was made with, so each can be adjusted on its own. */
+    val briefs: Map<String, Brief> = emptyMap(),
 ) {
     val analysed get() = insights.size
     val ready get() = items.isNotEmpty() && insights.size == items.size
@@ -82,7 +87,7 @@ data class StudioState(
 }
 
 class StudioModel(private val platform: Platform) : ViewModel() {
-    private val _state = MutableStateFlow(StudioState(cloud = platform.settings.loadCloud()))
+    private val _state = MutableStateFlow(platform.settings.loadPrefs().let { StudioState(cloud = platform.settings.loadCloud(), prefs = it, brief = it.defaults) })
     val state: StateFlow<StudioState> = _state.asStateFlow()
 
     val frames = FrameStore(platform.library, viewModelScope)
@@ -112,7 +117,7 @@ class StudioModel(private val platform: Platform) : ViewModel() {
 
     private suspend fun makePlan(p: PlanInput): Plan? = withContext(Dispatchers.Default) {
         val list = p.order.mapNotNull { p.insights[it] }
-        if (list.isEmpty()) null else Planner.plan(list, p.brief, Curator.Overrides(p.keep, p.drop))
+        if (list.isEmpty()) null else Planner.plan(list, p.brief, Curator.Overrides(p.keep, p.drop), platform.limits())
     }
 
     // Table
@@ -138,7 +143,7 @@ class StudioModel(private val platform: Platform) : ViewModel() {
     fun startOver() {
         deliverJob?.cancel(); stopRender()
         frames.clear()
-        _state.update { StudioState(cloud = it.cloud) }
+        _state.update { StudioState(cloud = it.cloud, prefs = it.prefs, brief = it.prefs.defaults) }
     }
 
     /** Tap on a picture: use it if it was left out, leave it out if it was used. */
@@ -151,7 +156,7 @@ class StudioModel(private val platform: Platform) : ViewModel() {
 
     fun tweak(change: (Tweaks) -> Tweaks) = _state.update { s -> val t = change(s.tweaks); s.copy(tweaks = t, brief = t.over(read(s.request))) }
 
-    private fun read(text: String) = refined?.takeIf { it.first == text.trim() }?.second ?: BriefParser.parse(text)
+    private fun read(text: String) = refined?.takeIf { it.first == text.trim() }?.second ?: BriefParser.parse(text, _state.value.prefs.defaults)
 
     // Results
 
@@ -163,7 +168,7 @@ class StudioModel(private val platform: Platform) : ViewModel() {
             refineRequest()
             val s = _state.value
             val plan = makePlan(PlanInput(s.insights, s.items.map(MediaRef::id), s.brief, s.keep, s.drop))
-            _state.update { it.copy(thinking = false, plan = plan, posts = plan?.posts?.ifEmpty { null }, renders = emptyMap()) }
+            _state.update { it.copy(thinking = false, plan = plan, posts = plan?.posts?.ifEmpty { null }, renders = emptyMap(), briefs = plan?.posts.orEmpty().associate { p -> p.id to plan!!.brief }) }
         }
     }
 
@@ -175,8 +180,8 @@ class StudioModel(private val platform: Platform) : ViewModel() {
         val prompt = BriefAi.prompt(text, s.insights.values.toList())
         val better = withTimeoutOrNull(8_000) {
             // The cloud model is opt-in, so whoever switched it on wants it used.
-            val model = listOfNotNull(platform.cloudModel.takeIf { s.cloud.isComplete }, platform.onDeviceModel).firstOrNull { it.isAvailable() }
-            model?.reply(prompt)?.let { BriefAi.merge(BriefParser.parse(text), it) }
+            val model = listOfNotNull(platform.cloudModel.takeIf { s.cloud.isComplete }, platform.onDeviceModel.takeIf { s.prefs.onDeviceAi }).firstOrNull { it.isAvailable() }
+            model?.reply(prompt)?.let { BriefAi.merge(BriefParser.parse(text, s.prefs.defaults), it) }
         } ?: return
         refined = text to better
         _state.update { it.copy(brief = it.tweaks.over(better)) }
@@ -187,25 +192,49 @@ class StudioModel(private val platform: Platform) : ViewModel() {
         _state.update { it.copy(posts = null, renders = emptyMap(), saving = false) }
     }
 
-    fun shuffle(post: Post) = replace(post) { p, s -> Planner.remake(p, s.insights, s.brief.copy(format = p.format, look = p.look), p.variant + 1) }
+    fun shuffle(post: Post) = replace(post) { p, s -> Planner.remake(p, s.insights, s.briefOf(p), p.variant + 1, platform.limits()) }
 
-    fun restyle(post: Post, look: Look = post.look, format: Format = post.format) = replace(post) { p, s ->
-        if (format == p.format) p.withLook(look) else Planner.remake(p, s.insights, s.brief.copy(format = format, look = look))
+    /** Changes how one post is made. [items] also changes which pictures it uses. */
+    fun adjust(post: Post, brief: Brief, items: List<String>? = null) {
+        _state.update { it.copy(briefs = it.briefs + (post.id to brief)) }
+        replace(post) { p, s ->
+            val latest = s.briefOf(p)
+            if (items == null && latest.copy(look = p.grade.look, lookStrength = p.grade.strength) == made[p.id]) p.withGrade(latest.grade)
+            else Planner.remake(p, s.insights, latest, p.variant, platform.limits(), items ?: p.items)
+        }
+    }
+
+    /** Settings each post was last built from; a change of colours alone needs no new layout. */
+    private val made = HashMap<String, Brief>()
+
+    private fun StudioState.briefOf(p: Post) = briefs[p.id] ?: brief
+
+    /** Adds or removes one picture, unless it is the last one. */
+    fun useInPost(post: Post, id: String) {
+        val order = _state.value.items.map { it.id }
+        val next = if (id in post.items) post.items - id else (post.items + id).sortedBy { order.indexOf(it) }
+        if (next.isNotEmpty()) adjust(post, _state.value.briefOf(post), next)
     }
 
     fun swap(post: Post.Stills, page: Int, a: Int, b: Int) = replace(post) { p, s -> Planner.swap(p as Post.Stills, page, a, b, s.insights) }
 
-    private fun Post.withLook(look: Look): Post = when (this) {
-        is Post.Stills -> copy(look = look); is Post.Reel -> copy(look = look); is Post.VideoGrid -> copy(look = look)
+    private fun Post.withGrade(g: Grade): Post = when (this) {
+        is Post.Stills -> copy(grade = g); is Post.Reel -> copy(grade = g); is Post.Mosaic -> copy(grade = g)
     }
+
+    private var changing: Job? = null
 
     private fun replace(post: Post, change: (Post, StudioState) -> Post) {
         if (renderId == post.id) stopRender()
-        viewModelScope.launch {
+        val before = changing
+        changing = viewModelScope.launch {
+            // One after the other, so quick taps build on each other.
+            before?.join()
             val s = _state.value
             val current = s.posts?.firstOrNull { it.id == post.id } ?: return@launch
             val next = withContext(Dispatchers.Default) { change(current, s) }
-            _state.update { it.copy(posts = it.posts?.map { p -> if (p.id == next.id) next else p }, renders = it.renders - next.id) }
+            made[next.id] = s.briefOf(next).copy(look = next.grade.look, lookStrength = next.grade.strength)
+            _state.update { it.copy(posts = it.posts?.map { p -> if (p.id == next.id) next else p }, renders = if (next == current) it.renders else it.renders - next.id) }
         }
     }
 
@@ -221,7 +250,7 @@ class StudioModel(private val platform: Platform) : ViewModel() {
         renderId = post.id
         renderJob = viewModelScope.launch {
             val refs = _state.value.items.associateBy { it.id }
-            platform.videos.render(post, refs, r.source(platform.library, refs))
+            platform.videos.render(post, refs, r.source(platform.library, refs), _state.value.prefs.export)
                 .catch { if (it is CancellationException) throw it; emit(RenderState.Failed(it.message ?: "Unknown error")) }
                 .collect { st -> _state.update { it.copy(renders = it.renders + (post.id to st)) } }
         }
@@ -254,10 +283,12 @@ class StudioModel(private val platform: Platform) : ViewModel() {
         is Post.Stills -> {
             val refs = _state.value.items.associateBy { it.id }
             val r = checkNotNull(renderer)
+            val export = _state.value.prefs.export
+            val (w, h) = export.photoSize(post.format)
             val two = Semaphore(2) // Enough to keep both big cores busy without holding many canvases.
             withContext(Dispatchers.Default) {
                 post.pages.mapIndexed { i, page ->
-                    async { two.withPermit { platform.outbox.writeImage(r.render(page, post.look, platform.library, refs), "${post.id}-${i + 1}") } }
+                    async { two.withPermit { platform.outbox.writeImage(r.render(page, post.grade, platform.library, refs, w, h), "${post.id}-${i + 1}", export.jpegQuality) } }
                 }.awaitAll()
             }
         }
@@ -271,6 +302,26 @@ class StudioModel(private val platform: Platform) : ViewModel() {
     }
 
     fun dismissNotice() = _state.update { it.copy(notice = null) }
+
+    /** Applies at once: to the next posts, and to how current ones are exported. */
+    fun setPrefs(p: Prefs) {
+        platform.settings.savePrefs(p)
+        refined = null
+        val exportChanged = p.export != _state.value.prefs.export
+        if (exportChanged) stopRender()
+        _state.update { s ->
+            val t = s.tweaks
+            s.copy(prefs = p, brief = t.over(BriefParser.parse(s.request, p.defaults)), renders = if (exportChanged) emptyMap() else s.renders)
+        }
+    }
+
+    /** Makes a post's style the starting point for everything from now on. Its text and subject stay behind. */
+    fun keepAsDefault(post: Post) {
+        val d = _state.value.prefs.defaults
+        val b = _state.value.briefOf(post)
+        setPrefs(_state.value.prefs.copy(defaults = b.copy(kinds = d.kinds, format = d.format, versions = d.versions, maxItems = d.maxItems, durationSec = d.durationSec, subjects = emptyList(), title = null)))
+        _state.update { it.copy(notice = Notice.DEFAULTS_SAVED) }
+    }
 
     fun saveCloud(c: CloudSettings) { platform.settings.saveCloud(c); refined = null; _state.update { it.copy(cloud = c) } }
 }

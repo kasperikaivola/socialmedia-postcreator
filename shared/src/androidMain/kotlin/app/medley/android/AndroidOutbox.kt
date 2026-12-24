@@ -31,9 +31,9 @@ internal object Outputs {
 }
 
 class AndroidOutbox(private val context: Context) : Outbox {
-    override suspend fun writeImage(image: ImageBitmap, name: String): OutputFile = withContext(Dispatchers.IO) {
+    override suspend fun writeImage(image: ImageBitmap, name: String, quality: Int): OutputFile = withContext(Dispatchers.IO) {
         val f = File(Outputs.dir(context), "$name-${System.nanoTime()}.jpg")
-        f.outputStream().buffered().use { check(image.asAndroidBitmap().compress(Bitmap.CompressFormat.JPEG, 95, it)) { "Could not write the picture" } }
+        f.outputStream().buffered().use { check(image.asAndroidBitmap().compress(Bitmap.CompressFormat.JPEG, quality, it)) { "Could not write the picture" } }
         OutputFile(f.path, isVideo = false)
     }
 

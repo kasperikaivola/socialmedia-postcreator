@@ -62,4 +62,18 @@ class BriefParserTest {
         assertNull(BriefAi.merge(base, "I cannot help with that"))
         assertNull(BriefAi.merge(base, "{broken"))
     }
+
+    @Test fun dynamicVideoCollages() {
+        val b = p("a dynamic video collage of 9 videos, really exciting, 20 seconds")
+        assertEquals(setOf(OutputKind.VIDEO_GRID), b.kinds); assertEquals(9, b.maxItems); assertEquals(Energy.BOLD, b.energy); assertEquals(20, b.durationSec)
+        assertEquals(setOf(OutputKind.VIDEO_GRID), p("animierte Kollage").kinds)
+        assertNull(p("make 3 videos").maxItems)
+    }
+
+    @Test fun textIsReadOnTopOfTheSettings() {
+        val mine = Brief(look = Look.WARM, pace = Pace.CALM, backdrop = Backdrop.BLACK, border = 0.1f, sound = false, versions = 2)
+        assertEquals(mine, BriefParser.parse("", mine))
+        val b = BriefParser.parse("quick reel, black and white", mine)
+        assertEquals(Look.MONO, b.look); assertEquals(Pace.QUICK, b.pace); assertEquals(Backdrop.BLACK, b.backdrop); assertEquals(0.1f, b.border); assertFalse(b.sound)
+    }
 }
