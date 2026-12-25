@@ -29,6 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -125,6 +126,7 @@ class StudioModel(private val platform: Platform) : ViewModel() {
     fun add(ids: List<String>) {
         val fresh = ids.filter { id -> _state.value.items.none { it.id == id } }
         if (fresh.isEmpty()) return
+        if (_state.value.prefs.onDeviceAi) onDevice.start()
         viewModelScope.launch {
             val refs = platform.library.describe(fresh)
             _state.update { s ->
@@ -172,6 +174,9 @@ class StudioModel(private val platform: Platform) : ViewModel() {
         }
     }
 
+    /** Some phones take seconds to say whether they have a model of their own, so they are asked as soon as pictures arrive. */
+    private val onDevice = viewModelScope.async(start = CoroutineStart.LAZY) { platform.onDeviceModel.isAvailable() }
+
     /** Lets a language model read the request, if there is one. The rule-based reading stands if it fails or is slow. */
     private suspend fun refineRequest() {
         val s = _state.value
@@ -180,7 +185,8 @@ class StudioModel(private val platform: Platform) : ViewModel() {
         val prompt = BriefAi.prompt(text, s.insights.values.toList())
         val better = withTimeoutOrNull(8_000) {
             // The cloud model is opt-in, so whoever switched it on wants it used.
-            val model = listOfNotNull(platform.cloudModel.takeIf { s.cloud.isComplete }, platform.onDeviceModel.takeIf { s.prefs.onDeviceAi }).firstOrNull { it.isAvailable() }
+            val model = platform.cloudModel.takeIf { s.cloud.isComplete && it.isAvailable() }
+                ?: platform.onDeviceModel.takeIf { s.prefs.onDeviceAi && withTimeoutOrNull(400) { onDevice.await() } == true }
             model?.reply(prompt)?.let { BriefAi.merge(BriefParser.parse(text, s.prefs.defaults), it) }
         } ?: return
         refined = text to better

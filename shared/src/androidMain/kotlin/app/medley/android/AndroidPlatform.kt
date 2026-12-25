@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
@@ -71,7 +72,9 @@ private object AndroidUi : PlatformUi {
         val context = LocalContext.current
         val shown by rememberUpdatedState(onShown)
         val player = remember(file) {
-            ExoPlayer.Builder(context).build().apply {
+            // The file is on the phone, so two seconds ahead is plenty. The default would load a short loop dozens of times over.
+            val load = DefaultLoadControl.Builder().setBufferDurationsMs(1_000, 2_000, 100, 250).build()
+            ExoPlayer.Builder(context).setLoadControl(load).build().apply {
                 // The preview runs on while this one gets ready, so it aims a little ahead and takes over in step.
                 setMediaItem(MediaItem.fromUri(File(file.path).toUri()), time.longValue + HANDOVER_MS); repeatMode = Player.REPEAT_MODE_ONE
                 addListener(object : Player.Listener { override fun onRenderedFirstFrame() = shown() })

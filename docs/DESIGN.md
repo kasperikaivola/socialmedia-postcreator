@@ -37,11 +37,28 @@ A collage is a performance. The full show opens on one video filling the canvas,
 
 `Brief` holds every decision about a post. The user's settings are a `Brief`, the request is read on top of it, and each finished post keeps its own copy for Adjust. So every setting works in three places without extra code, and adding one means one field and one control. `ExportPrefs` holds what only affects the files: size, frame rate, quality, HEVC.
 
+## Motion
+
+Three rules, borrowed from the owner's TIDAL client:
+
+1. What exists before and after a change travels between its two places.
+2. What is new comes from behind an edge, or out of the thing that was touched. Fading in is only for pictures that had to be loaded.
+3. Everything runs on springs. It can be caught and turned around at any moment, and it keeps the finger's speed.
+
+`ui/Feel.kt` holds the springs, the vibrations and the small parts (`squish`, `Rolling`, `Appear`). Springs are described by their response, the seconds of one swing: 0.15 for pressing, about 0.35 for choices, 0.4 to 0.6 for screens. Settings has switches for vibration and for less motion.
+
+`ui/Flight.kt` is the way between the contact sheet and a post. Every kind of post can say where its pictures are at a given moment (`Landings` in `engine`), so the chosen pictures leave the film and land exactly where the preview then draws them. One number from 0 to 1 drives both screens and also follows Android's back swipe. A new kind of post only has to answer `Landings.of`.
+
+The finished video starts underneath the preview at the preview's position. The preview is removed when the video has really shown its first picture, so the change is not visible.
+
+To look at a movement without a phone, run the screenshots task from the README: the `film-*.png` files show each transition as a strip of frames.
+
 ## How it stays smooth
 
 - **Plan ahead.** Posts are planned again after each keystroke, in the background. "Make posts" shows results that already exist.
 - **Preview from data.** A post is a description, not a file. The preview draws the description live; the real video renders behind it and takes over when ready.
-- **Animate in the draw phase.** Pencil rings, shuffles, camera moves and the progress bar change without recomposing or measuring anything.
+- **Animate in the draw phase.** Pencil rings, flights, shuffles, camera moves and the progress bar change without recomposing or measuring anything. The Adjust panel measures only the preview again as it moves. Titles are laid out once and scaled.
+- **Compose first, then move.** A new screen is built and measured before its spring starts, so the heavy first frame costs no motion.
 - **Hardware bitmaps** on screen, so nothing is uploaded to the GPU mid-frame.
 - **Bounded work.** Four photo decodes and two video readers at most; one export at a time, only for the post you settle on; one full-size picture in memory during a collage export.
 - **Fast start.** ML Kit's start-up hook is removed and it loads with the first picture. Code is shrunk and compiled ahead of time through a baseline profile.
@@ -56,9 +73,9 @@ By default 1080 px wide in 9:16, 3:4, 4:5, 1:1 or 1.91:1. JPEG quality 95. H.264
 
 ## What has been tested
 
-On an Android 10 emulator without a graphics chip, with real photos and videos: analysis (faces, labels, rotated photos and videos), collages, vertical and square reels, saving, settings that survive a restart, and the shrunk release build from receiving pictures to playing the finished video. Video collages with three and with seven tiles, videos taking turns, short clips repeating, blurred background, and sound following the featured video (checked by giving each test video its own tone). Frames from the exported files were checked by eye.
+On an Android 10 emulator without a graphics chip, with real photos and videos: analysis (faces, labels, rotated photos and videos), collages, vertical and square reels, saving, settings that survive a restart, and the shrunk release build from receiving pictures to playing the finished video. Video collages with three and with seven tiles, videos taking turns, short clips repeating, blurred background, and sound following the featured video (checked by giving each test video its own tone). Frames from the exported files were checked by eye. The transitions were checked frame by frame on the desktop harness, and the release build was walked through on the emulator: making posts, Adjust, saving, settings, going back, and the finished reel taking over from the preview.
 
-Not tested yet: opening the system picker and the share sheet, speed and smoothness on a real phone, HDR footage, Gemini Nano, the cloud model against a live service, and phones from makers with unusual video encoders.
+Not tested yet: opening the system picker and the share sheet, speed and smoothness on a real phone, vibrations, the back swipe following the finger (needs Android 14), HDR footage, Gemini Nano, the cloud model against a live service, and phones from makers with unusual video encoders.
 
 ## Known limits
 
