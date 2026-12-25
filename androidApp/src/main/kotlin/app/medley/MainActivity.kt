@@ -5,13 +5,13 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
+import app.medley.android.BackSwipe
 import app.medley.android.androidPlatform
 import app.medley.android.tidyOutputs
 import app.medley.platform.Platform
@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) incoming = shared(intent)
         val platform = (application as MedleyApplication).platform
-        setContent { MedleyApp(platform, incoming) { enabled, back -> BackHandler(enabled, back) } }
+        setContent { MedleyApp(platform, incoming) { enabled, progress, back -> BackSwipe(enabled, progress, back) } }
     }
 
     override fun onNewIntent(intent: Intent) {

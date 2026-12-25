@@ -57,7 +57,7 @@ class StudioTest {
     @Test fun titlesFitTheirBoxOnEveryFormat() {
         for (f in Format.entries) for (text in listOf("Hi", "Lissabon im Dezember", "Donaudampfschifffahrtsgesellschaft", "A very long title that somebody typed without thinking about it")) {
             val spec = TitleSpec(text, NRect(0.056f, 0.85f, 0.944f, 0.97f), -1, false)
-            val r = renderer.title(spec, f.width.toFloat(), f.height.toFloat())
+            val r = renderer.title(spec, f.width.toFloat(), f.height.toFloat()).layout
             assertTrue(r.size.width <= spec.rect.width * f.width + 1 && r.lineCount <= 2, "$f $text")
         }
     }

@@ -3,6 +3,7 @@ package app.medley.android
 import android.content.Context
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
@@ -11,6 +12,7 @@ import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -30,6 +32,8 @@ import app.medley.platform.OutputFile
 import app.medley.platform.Platform
 import app.medley.platform.PlatformUi
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 fun androidPlatform(context: Context): Platform {
     val app = context.applicationContext
@@ -63,18 +67,37 @@ private object AndroidUi : PlatformUi {
 
     @OptIn(UnstableApi::class)
     @Composable
-    override fun Video(file: OutputFile, muted: Boolean, modifier: Modifier) {
+    override fun Video(file: OutputFile, muted: Boolean, playing: Boolean, time: MutableLongState, onShown: () -> Unit, modifier: Modifier) {
         val context = LocalContext.current
+        val shown by rememberUpdatedState(onShown)
         val player = remember(file) {
             ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(File(file.path).toUri())); repeatMode = Player.REPEAT_MODE_ONE
+                // The preview runs on while this one gets ready, so it aims a little ahead and takes over in step.
+                setMediaItem(MediaItem.fromUri(File(file.path).toUri()), time.longValue + HANDOVER_MS); repeatMode = Player.REPEAT_MODE_ONE
+                addListener(object : Player.Listener { override fun onRenderedFirstFrame() = shown() })
                 volume = 0f; prepare()
             }
         }
         LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
-        LifecycleStartEffect(player) { player.play(); onStopOrDispose { player.pause() } }
+        LaunchedEffect(player, playing) {
+            if (!playing) return@LaunchedEffect
+            while (true) { delay(40); if (player.playbackState == Player.STATE_READY) time.longValue = player.currentPosition }
+        }
+        LifecycleStartEffect(player, playing) { if (playing) player.play(); onStopOrDispose { player.pause() } }
         DisposableEffect(player) { onDispose { player.release() } }
-        // A texture view moves with the pager and fades like any other content; a surface view would not.
+        // A texture view moves with the pager like any other content; a surface view would not.
         PlayerSurface(player, modifier, SURFACE_TYPE_TEXTURE_VIEW)
+    }
+
+    private const val HANDOVER_MS = 180L
+}
+
+/** Android's back swipe, with its progress on versions that report it. */
+@Composable
+fun BackSwipe(enabled: Boolean, onProgress: (Float?) -> Unit, onBack: () -> Unit) {
+    val progress by rememberUpdatedState(onProgress); val back by rememberUpdatedState(onBack)
+    PredictiveBackHandler(enabled) { events ->
+        try { events.collect { progress(it.progress) } } catch (e: CancellationException) { progress(null); throw e }
+        back()
     }
 }

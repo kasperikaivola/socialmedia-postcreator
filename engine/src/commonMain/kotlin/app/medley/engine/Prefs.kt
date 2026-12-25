@@ -25,7 +25,9 @@ data class ExportPrefs(
 
 /** Everything the user has set. Requests are read on top of [defaults]. */
 @Serializable
-data class Prefs(val defaults: Brief = Brief(), val export: ExportPrefs = ExportPrefs(), val onDeviceAi: Boolean = true) {
+data class Prefs(val defaults: Brief = Brief(), val export: ExportPrefs = ExportPrefs(), val onDeviceAi: Boolean = true,
+    /** How the app itself behaves. */
+    val vibration: Boolean = true, val lessMotion: Boolean = false) {
     fun encode(): String = json.encodeToString(this)
 
     companion object {

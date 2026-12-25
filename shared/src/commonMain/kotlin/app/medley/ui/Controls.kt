@@ -1,13 +1,14 @@
 package app.medley.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,23 +18,39 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -41,24 +58,40 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.medley.engine.*
 import app.medley.resources.*
-import org.jetbrains.compose.resources.stringResource
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 /** A group of settings that opens and closes. Closed, it says what is set inside. */
 @Composable
 fun Section(title: String, summary: String, startOpen: Boolean = false, content: @Composable () -> Unit) {
     var open by remember { mutableStateOf(startOpen) }
     val desk = LocalDesk.current
+    val feel = LocalFeel.current
+    val turn = animateFloatAsState(if (open) 1f else 0f, feel.spring(0.4f, 0.7f))
     Column(Modifier.fillMaxWidth().clip(ButtonShape).background(desk.panel)) {
-        Column(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.Center) {
-            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            if (!open && summary.isNotEmpty()) Text(summary, color = desk.quiet, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+        Row(Modifier.fillMaxWidth().clickable { open = !open; feel.press() }.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                Appear(!open && summary.isNotEmpty()) { Text(summary, color = desk.quiet, style = MaterialTheme.typography.bodyMedium, maxLines = 2) }
+            }
+            // The arrow folds over in the middle instead of spinning.
+            Canvas(Modifier.size(12.dp)) {
+                val lift = size.height * 0.25f * (1 - 2 * turn.value); val m = size.height / 2; val w = 2.dp.toPx()
+                val tip = Offset(size.width / 2, m + lift)
+                drawLine(desk.quiet, Offset(0f, m - lift), tip, w, StrokeCap.Round); drawLine(desk.quiet, tip, Offset(size.width, m - lift), w, StrokeCap.Round)
+            }
         }
-        AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 18.dp), Arrangement.spacedBy(18.dp)) { content() }
-        }
+        Appear(open) { Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 9.dp)) { content() } }
     }
 }
+
+/** Every control brings its own distance, so one that appears later pushes the rest apart without a jump. */
+fun Modifier.control() = fillMaxWidth().padding(vertical = 9.dp)
 
 @Composable
 private fun Name(text: String, value: String? = null, help: String? = null) {
@@ -68,33 +101,99 @@ private fun Name(text: String, value: String? = null, help: String? = null) {
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             if (value != null) Text(value, color = desk.quiet, style = MaterialTheme.typography.bodyLarge)
         }
-        if (help != null) Text(help, color = desk.quiet, style = MaterialTheme.typography.bodyMedium)
+        if (help != null) Rolling(help) { Text(it, color = desk.quiet, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
 @Composable
-fun Toggle(name: String, on: Boolean, help: String? = null, onChange: (Boolean) -> Unit) =
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Switch, onValueChange = onChange), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+fun Toggle(name: String, on: Boolean, help: String? = null, onChange: (Boolean) -> Unit) {
+    val feel = LocalFeel.current
+    val source = remember { MutableInteractionSource() }
+    Row(Modifier.control().toggleable(on, source, null, role = Role.Switch) { feel.flip(it); onChange(it) }.heightIn(min = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { Name(name, help = help) }
-        Switch(on, null)
+        Flip(on, source)
     }
+}
 
-/** All choices in view, one tap each. */
+/** The knob stretches while it is held and slides across on a spring. */
+@Composable
+private fun Flip(on: Boolean, source: MutableInteractionSource) {
+    val desk = LocalDesk.current
+    val feel = LocalFeel.current
+    val held by source.collectIsPressedAsState()
+    val at = animateFloatAsState(if (on) 1f else 0f, feel.spring(0.34f, 0.72f))
+    val wide = animateFloatAsState(if (held) 1f else 0f, feel.spring(0.25f, 0.8f))
+    Canvas(Modifier.size(50.dp, 30.dp)) {
+        val f = at.value.coerceIn(0f, 1f); val r = CornerRadius(size.height / 2)
+        drawRoundRect(lerp(desk.line, desk.ink, f), cornerRadius = r)
+        val pad = 4.dp.toPx(); val h = size.height - 2 * pad; val w = h + 6.dp.toPx() * wide.value
+        drawRoundRect(desk.panel, Offset(pad + (size.width - 2 * pad - w) * at.value, pad), Size(w, h), CornerRadius(h / 2))
+    }
+}
+
+/** All choices in view, one tap each. The mark slides from the old choice to the new one. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun <T> Choice(name: String, options: List<Pair<T, String>>, chosen: Set<T>, help: String? = null, many: Boolean = false, onPick: (T) -> Unit) {
-    val desk = LocalDesk.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val feel = LocalFeel.current
+    Column(Modifier.control(), Arrangement.spacedBy(8.dp)) {
         Name(name, help = help)
-        FlowRow(if (many) Modifier else Modifier.selectableGroup(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-            options.forEach { (v, label) ->
+        val places = remember(options.size) { mutableStateMapOf<Int, Rect>() }
+        val mark = remember(options.size) { Mark() }
+        val index = if (many) -1 else options.indexOfFirst { it.first in chosen }
+        if (!many) LaunchedEffect(index, places, feel) { snapshotFlow { places[index] }.collectLatest { if (it != null) mark.moveTo(it, feel) } }
+        val desk = LocalDesk.current
+        FlowRow(
+            (if (many) Modifier else Modifier.selectableGroup()).drawBehind {
+                if (many) return@drawBehind
+                val r = mark.rect ?: places[index] ?: return@drawBehind
+                drawRoundRect(desk.ink, r.topLeft, r.size, CornerRadius(ButtonCorner.toPx()))
+            }, Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEachIndexed { n, (v, label) ->
                 val on = v in chosen
-                val touch = if (many) Modifier.toggleable(on, role = Role.Checkbox) { onPick(v) } else Modifier.selectable(on, role = Role.RadioButton) { onPick(v) }
-                Box(Modifier.clip(ButtonShape).background(if (on) desk.ink else desk.panel).border(1.dp, if (on) desk.ink else desk.line, ButtonShape).then(touch).heightIn(min = 44.dp).padding(horizontal = 14.dp), Alignment.Center) {
-                    Text(label, color = if (on) desk.panel else desk.ink, style = MaterialTheme.typography.bodyMedium)
+                val source = remember { MutableInteractionSource() }
+                val fill = animateFloatAsState(if (many && on) 1f else 0f, feel.spring(0.34f, 0.8f))
+                val covered = {
+                    val r = places[n]
+                    (if (many) fill.value else if (mark.rect == null) (if (n == index) 1f else 0f) else if (r != null) mark.covers(r) else 0f).coerceIn(0f, 1f)
+                }
+                val touch = if (many) Modifier.toggleable(on, source, ripple(), role = Role.Checkbox) { feel.flip(!on); onPick(v) }
+                else Modifier.selectable(on, source, ripple(), role = Role.RadioButton) { if (!on) feel.tick(); onPick(v) }
+                Box(
+                    Modifier.onPlaced { places[n] = it.boundsInParent() }.squish(source).clip(ButtonShape).drawBehind {
+                        val w = 1.dp.toPx()
+                        drawRoundRect(desk.line, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(ButtonCorner.toPx()), Stroke(w), alpha = 1 - covered())
+                        val f = fill.value
+                        if (f > 0f) { val i = Offset(size.width, size.height) * (0.5f * (1 - f)); drawRoundRect(desk.ink, i, Size(size.width * f, size.height * f), CornerRadius(ButtonCorner.toPx())) }
+                    }.then(touch).heightIn(min = 44.dp).padding(horizontal = 14.dp),
+                    Alignment.Center,
+                ) {
+                    BasicText(label, style = MaterialTheme.typography.bodyMedium, color = { lerp(desk.ink, desk.panel, covered()) })
                 }
             }
         }
+    }
+}
+
+/** The mark behind the chosen option. Its leading edge runs ahead, so it stretches a little on the way. */
+private class Mark {
+    private val a = Animatable(Offset.Zero, Offset.VectorConverter)
+    private val b = Animatable(Offset.Zero, Offset.VectorConverter)
+    private var placed by mutableStateOf(false)
+    val rect: Rect? get() = if (placed) Rect(a.value, b.value) else null
+
+    suspend fun moveTo(r: Rect, feel: Feel) = coroutineScope {
+        if (!placed) { a.snapTo(r.topLeft); b.snapTo(r.bottomRight); placed = true; return@coroutineScope }
+        val forward = r.top > a.targetValue.y + 1f || (r.top > a.targetValue.y - 1f && r.left > a.targetValue.x)
+        launch { a.animateTo(r.topLeft, feel.spring(if (forward) 0.42f else 0.3f, 0.86f)) }
+        launch { b.animateTo(r.bottomRight, feel.spring(if (forward) 0.3f else 0.42f, 0.86f)) }
+    }
+
+    fun covers(r: Rect): Float {
+        val m = rect ?: return 0f
+        val w = min(m.right, r.right) - max(m.left, r.left); val h = min(m.bottom, r.bottom) - max(m.top, r.top)
+        return if (w <= 0f || h <= 0f) 0f else w * h / (r.width * r.height)
     }
 }
 
@@ -102,9 +201,10 @@ fun <T> Choice(name: String, options: List<Pair<T, String>>, chosen: Set<T>, hel
 @Composable
 fun Amount(name: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, text: @Composable (Float) -> String, help: String? = null, onChange: (Float) -> Unit) {
     val desk = LocalDesk.current
-    Column {
+    val feel = LocalFeel.current
+    Column(Modifier.control()) {
         Name(name, text(value), help)
-        Slider(value.coerceIn(range), { v -> if (v != value) onChange(v) }, Modifier.semantics { contentDescription = name }, valueRange = range, steps = steps,
+        Slider(value.coerceIn(range), { v -> if (v != value) { feel.fineTick(); onChange(v) } }, Modifier.semantics { contentDescription = name }, valueRange = range, steps = steps,
             colors = SliderDefaults.colors(thumbColor = desk.ink, activeTrackColor = desk.ink, inactiveTrackColor = desk.line, activeTickColor = desk.ink, inactiveTickColor = desk.line))
     }
 }
@@ -148,11 +248,11 @@ fun OrderChoice(b: Brief, onChange: (Brief) -> Unit) = Choice(stringResource(Res
 @Composable
 fun StyleControls(b: Brief, frame: Boolean, onChange: (Brief) -> Unit) {
     Choice(stringResource(Res.string.set_look), lookOptions(), setOf(b.look)) { onChange(b.copy(look = it)) }
-    if (b.look != Look.NATURAL) Amount(stringResource(Res.string.set_strength), b.lookStrength, 0f..1f, 19, { percent(it) }) { onChange(b.copy(lookStrength = it)) }
+    Appear(b.look != Look.NATURAL) { Amount(stringResource(Res.string.set_strength), b.lookStrength, 0f..1f, 19, { percent(it) }) { onChange(b.copy(lookStrength = it)) } }
     if (!frame) return
     Choice(stringResource(Res.string.set_background), listOf(Backdrop.WHITE to stringResource(Res.string.bg_white), Backdrop.BLACK to stringResource(Res.string.bg_black), Backdrop.TINT to stringResource(Res.string.bg_tint),
         Backdrop.BLUR to stringResource(Res.string.bg_blur), Backdrop.NONE to stringResource(Res.string.bg_none)), setOf(b.backdrop)) { onChange(b.copy(backdrop = it)) }
-    if (b.backdrop != Backdrop.NONE) {
+    Appear(b.backdrop != Backdrop.NONE) {
         Amount(stringResource(Res.string.set_border), b.border, 0f..0.1f, 19, { percent(it * 10) }) { onChange(b.copy(border = it)) }
         Amount(stringResource(Res.string.set_gap), b.gap, 0f..0.05f, 19, { percent(it * 20) }) { onChange(b.copy(gap = it)) }
         Amount(stringResource(Res.string.set_corners), b.corners, 0f..0.08f, 19, { percent(it / 0.08f) }) { onChange(b.copy(corners = it)) }
@@ -162,7 +262,7 @@ fun StyleControls(b: Brief, frame: Boolean, onChange: (Brief) -> Unit) {
 @Composable
 fun TitleControls(b: Brief, video: Boolean, onChange: (Brief) -> Unit) {
     var text by remember { mutableStateOf(b.title.orEmpty()) }
-    OutlinedTextField(text, { text = it.take(60); onChange(b.copy(title = text.trim().ifEmpty { null })) }, Modifier.fillMaxWidth(), label = { Text(stringResource(Res.string.set_title)) }, singleLine = true, shape = ButtonShape)
+    OutlinedTextField(text, { text = it.take(60); onChange(b.copy(title = text.trim().ifEmpty { null })) }, Modifier.control(), label = { Text(stringResource(Res.string.set_title)) }, singleLine = true, shape = ButtonShape)
     TitlePlacement(b, video, onChange)
 }
 
@@ -200,11 +300,11 @@ fun MosaicControls(b: Brief, onChange: (Brief) -> Unit) {
             Movement.MIX -> Res.string.move_mix_help; Movement.SPOTLIGHT -> Res.string.move_spotlight_help; Movement.UNFOLD -> Res.string.move_unfold_help
             Movement.SHUFFLE -> Res.string.move_shuffle_help; Movement.STILL -> Res.string.move_still_help
         })) { onChange(b.copy(movement = it)) }
-    if (b.movement != Movement.STILL) Choice(stringResource(Res.string.set_energy), listOf(Energy.GENTLE to stringResource(Res.string.energy_gentle), Energy.LIVELY to stringResource(Res.string.energy_lively),
-        Energy.BOLD to stringResource(Res.string.energy_bold)), setOf(b.energy)) { onChange(b.copy(energy = it)) }
+    Appear(b.movement != Movement.STILL) { Choice(stringResource(Res.string.set_energy), listOf(Energy.GENTLE to stringResource(Res.string.energy_gentle), Energy.LIVELY to stringResource(Res.string.energy_lively),
+        Energy.BOLD to stringResource(Res.string.energy_bold)), setOf(b.energy)) { onChange(b.copy(energy = it)) } }
     AutoAmount(stringResource(Res.string.set_on_screen), b.onScreen, 2..Choreographer.MAX_AT_ONCE, stringResource(Res.string.set_on_screen_help)) { onChange(b.copy(onScreen = it)) }
-    if (b.sound) Choice(stringResource(Res.string.set_collage_sound), listOf(CollageSound.STAR to stringResource(Res.string.sound_star), CollageSound.ALL to stringResource(Res.string.sound_all)),
-        setOf(b.collageSound)) { onChange(b.copy(collageSound = it)) }
+    Appear(b.sound) { Choice(stringResource(Res.string.set_collage_sound), listOf(CollageSound.STAR to stringResource(Res.string.sound_star), CollageSound.ALL to stringResource(Res.string.sound_all)),
+        setOf(b.collageSound)) { onChange(b.copy(collageSound = it)) } }
 }
 
 @Composable

@@ -2,6 +2,8 @@ package app.medley
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
@@ -46,21 +48,47 @@ class Screenshots {
                 repeat(ms / 50) { clock += 50_000_000; scene.render(clock).close(); delay(8) }
                 if (name != null) scene.render(clock).use { File(out, "$name.png").writeBytes(it.encodeToData(EncodedImageFormat.PNG)!!.bytes) }
             }
+            /** A movement, picture by picture. */
+            suspend fun film(name: String, ms: Int, count: Int = 8) {
+                val shots = (0 until count).map { shoot(null, 0); repeat((ms / count / 16).coerceAtLeast(1)) { clock += 16_000_000; scene.render(clock).close(); delay(6) }; scene.render(clock).use { it.toComposeImageBitmap().toAwtImage() } }
+                val w = shots[0].width / 3; val h = shots[0].height / 3
+                val strip = java.awt.image.BufferedImage((w + 8) * count, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+                strip.createGraphics().run { setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR); shots.forEachIndexed { i, s -> drawImage(s, i * (w + 8), 0, w, h, null) }; dispose() }
+                javax.imageio.ImageIO.write(strip, "png", File(out, "film-$name.png"))
+            }
+            val s2 = 2f
+            suspend fun press(x: Float, y: Float) { scene.sendPointerEvent(PointerEventType.Press, Offset(x * s2, y * s2)); clock += 16_000_000; scene.render(clock).close(); delay(5); scene.sendPointerEvent(PointerEventType.Release, Offset(x * s2, y * s2)) }
             shoot("1-empty", 300)
             model.add(pictures.keys.toList())
+            film("deal", 900)
             shoot("2-table", 2500)
             model.write("An upbeat 15 second reel and a collage of the best 5 titled \"Small wonders\"")
             shoot("3-request")
+            press(90f, 798f); film("menu", 420); shoot(null, 400); press(300f, 300f); film("menu-back", 260, 5); shoot(null, 500)
             model.makePosts()
+            film("make", 900, 10)
             shoot("4-reel", 2600)
-            model.backToTable(); model.write("collage of 6 titled Small wonders"); shoot(null, 800)
-            model.makePosts(); shoot("5-collage", 2500)
+            model.backToTable(); film("back", 800); shoot(null, 500); model.write("collage of 6 titled Small wonders"); shoot(null, 800)
+            model.makePosts(); film("collage", 900, 10); shoot("5-collage", 2500)
+            model.shuffle(model.state.value.posts!![0]); film("shuffle", 600); shoot(null, 600)
             suspend fun tap(x: Float, y: Float) { val at = Offset(x * 2, y * 2); scene.sendPointerEvent(PointerEventType.Press, at); shoot(null, 100); scene.sendPointerEvent(PointerEventType.Release, at); shoot(null, 900) }
-            tap(355f, 787f); shoot("6-adjust")
+            // Hold a picture and drop it on another.
+            fun move(x: Float, y: Float) = scene.sendPointerEvent(PointerEventType.Move, Offset(x * s2, y * s2))
+            scene.sendPointerEvent(PointerEventType.Press, Offset(100f * s2, 250f * s2)); delay(700); shoot(null, 200) // a long press is measured in real time
+            for (i in 0..6) { move(100f + i * 30, 250f + i * 28); film("hold-$i", 32, 1) }
+            film("hold", 200, 2); scene.sendPointerEvent(PointerEventType.Release, Offset(280f * s2, 418f * s2)); film("drop", 480)
+            model.save(model.state.value.posts!![0]); film("toast", 700); shoot(null, 3200)
+            press(355f, 787f); film("adjust", 560); shoot("6-adjust")
+            press(171f, 567f); film("choice", 420); shoot(null, 500); press(75f, 610f); film("choice2", 420); shoot(null, 500)
+            // Pull the panel down and let go in the middle.
+            scene.sendPointerEvent(PointerEventType.Press, Offset(200f * s2, 408f * s2))
+            for (i in 1..10) { move(200f, 408f + i * 26); shoot(null, 0); clock += 16_000_000; scene.render(clock).close(); delay(5) }
+            film("pull", 32, 1); scene.sendPointerEvent(PointerEventType.Release, Offset(200f * s2, 668f * s2)); film("let-go", 480)
+            press(355f, 787f); shoot(null, 900)
             model.backToTable(); model.write("exciting video collage titled One day"); shoot(null, 800); model.makePosts(); shoot(null, 300)
             repeat(12) { shoot("7-mosaic-${(it + 10)}", 850) }
             tap(355f, 787f); shoot("8-adjust-mosaic")
-            model.backToTable(); shoot(null, 900); tap(368f, 30f); shoot("9-settings")
+            model.backToTable(); shoot(null, 1200); press(368f, 30f); film("settings", 560); shoot("9-settings")
             tap(120f, 500f); shoot("9b-settings", 600)
             scene.close()
         }

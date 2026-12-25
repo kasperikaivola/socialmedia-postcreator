@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -56,7 +57,7 @@ typealias FrameLookup = (item: String, atMs: Long?, soft: Boolean) -> ImageBitma
 /** Long side of the tiny copy that becomes an out-of-focus background when stretched. */
 const val SOFT_PX = 40
 
-fun DrawScope.drawPage(page: Page, grade: Grade, frames: FrameLookup, cells: List<PageCell> = page.cells, title: TextLayoutResult? = null) {
+fun DrawScope.drawPage(page: Page, grade: Grade, frames: FrameLookup, cells: List<PageCell> = page.cells, title: FittedTitle? = null) {
     drawRect(Color(page.backgroundArgb))
     page.soft?.let { s -> frames(s.item, s.atMs, true)?.let { drawSoft(it, s.crop, grade) } }
     val radius = page.radius * size.width
@@ -98,7 +99,7 @@ fun DrawScope.drawSoft(image: ImageBitmap, crop: NRect, grade: Grade) {
 }
 
 /** One moment of a reel. Video clips show their representative frame until the real video is ready. */
-fun DrawScope.drawReel(post: Post.Reel, timeMs: Long, frames: FrameLookup, title: TextLayoutResult?) {
+fun DrawScope.drawReel(post: Post.Reel, timeMs: Long, frames: FrameLookup, title: FittedTitle?) {
     val (index, t) = post.at(timeMs)
     val scene = post.scenes[index]
     drawRect(Color.Black)
@@ -118,7 +119,7 @@ fun DrawScope.drawReel(post: Post.Reel, timeMs: Long, frames: FrameLookup, title
 }
 
 /** One moment of a video collage. Videos show a still from their turn until the real file is ready. */
-fun DrawScope.drawMosaic(post: Post.Mosaic, timeMs: Long, frames: FrameLookup, title: TextLayoutResult?) {
+fun DrawScope.drawMosaic(post: Post.Mosaic, timeMs: Long, frames: FrameLookup, title: FittedTitle?) {
     drawRect(Color(post.backgroundArgb))
     post.soft?.let { s -> frames(s.item, s.atMs, true)?.let { drawSoft(it, s.crop, post.grade) } }
     val tiles = post.show.frame(timeMs)
@@ -135,7 +136,12 @@ fun DrawScope.drawMosaic(post: Post.Mosaic, timeMs: Long, frames: FrameLookup, t
 
 fun titleAlpha(post: Post.Mosaic, timeMs: Long): Float = if (post.titleMs >= post.durationMs) 1f else ((post.titleMs - timeMs) / 350f).coerceIn(0f, 1f)
 
-fun DrawScope.drawTitle(spec: TitleSpec, layout: TextLayoutResult, alpha: Float = 1f) {
+/** A title laid out for a canvas [width] pixels wide. It can be drawn at any other size without being laid out again. */
+class FittedTitle(val layout: TextLayoutResult, val width: Float)
+
+/** [entry] below 1 is a title still on its way in, which happens on screen only, never in a file. */
+fun DrawScope.drawTitle(spec: TitleSpec, title: FittedTitle, alpha: Float = 1f, entry: Float = 1f) {
+    if (entry < 1f) { if (entry > 0f) translate(top = (1 - entry) * size.height * 0.035f) { drawTitle(spec, title, alpha * entry) }; return }
     if (spec.overlay && spec.band) {
         // Just enough shade behind the words to read them on a bright sky.
         val top = (spec.rect.top - 0.16f) * size.height
@@ -143,9 +149,12 @@ fun DrawScope.drawTitle(spec: TitleSpec, layout: TextLayoutResult, alpha: Float 
             startY = top, endY = (spec.rect.bottom + 0.14f).coerceAtMost(1f) * size.height),
             Offset(0f, top), Size(size.width, (spec.rect.bottom + 0.14f).coerceAtMost(1f) * size.height - top), alpha = alpha)
     }
-    val y = spec.rect.top * size.height + (spec.rect.height * size.height - layout.size.height) / 2
-    drawText(layout, Color(spec.argb), Offset(spec.rect.left * size.width, y), alpha = alpha,
-        shadow = if (spec.overlay && !spec.band) Shadow(Color.Black.copy(alpha = 0.75f * alpha), Offset(0f, size.width * 0.003f), size.width * 0.028f) else null)
+    val k = size.width / title.width
+    val y = spec.rect.top * size.height + (spec.rect.height * size.height - title.layout.size.height * k) / 2
+    withTransform({ translate(spec.rect.left * size.width, y); scale(k, k, Offset.Zero) }) {
+        drawText(title.layout, Color(spec.argb), Offset.Zero, alpha = alpha,
+            shadow = if (spec.overlay && !spec.band) Shadow(Color.Black.copy(alpha = 0.75f * alpha), Offset(0f, title.width * 0.003f), title.width * 0.028f) else null)
+    }
 }
 
 /** Largest size at which the title fits its box on at most two lines. */

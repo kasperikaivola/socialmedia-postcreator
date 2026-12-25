@@ -47,6 +47,9 @@ class FrameStore(private val library: MediaLibrary, private val scope: Coroutine
         return entry.state
     }
 
+    /** Whatever is at hand of a picture, without asking for anything. */
+    fun peek(id: String): ImageBitmap? = entries.entries.lastOrNull { it.key.id == id && it.key.size != SOFT_PX && it.value.state.value != null }?.value?.state?.value
+
     private fun trim(newest: Key) {
         val it = entries.entries.iterator()
         while (total > maxBytes && it.hasNext()) {

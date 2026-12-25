@@ -3,6 +3,8 @@ package app.medley
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -54,7 +56,7 @@ fun desktopPlatform(library: MediaLibrary, outbox: Outbox = RecordingOutbox(), m
     outbox, model, NoModel, MemorySettings(),
     object : PlatformUi {
         @Composable override fun rememberPicker(onPicked: (List<String>) -> Unit): () -> Unit = {}
-        @Composable override fun Video(file: OutputFile, muted: Boolean, modifier: Modifier) = Box(modifier.background(Color.DarkGray))
+        @Composable override fun Video(file: OutputFile, muted: Boolean, playing: Boolean, time: MutableLongState, onShown: () -> Unit, modifier: Modifier) { Box(modifier.background(Color.DarkGray)); LaunchedEffect(Unit) { onShown() } }
     },
 )
 

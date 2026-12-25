@@ -60,4 +60,5 @@ fun MedleyTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -
     }
 }
 
-val ButtonShape = RoundedCornerShape(10.dp)
+val ButtonCorner = 10.dp
+val ButtonShape = RoundedCornerShape(ButtonCorner)

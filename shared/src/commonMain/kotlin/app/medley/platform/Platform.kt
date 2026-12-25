@@ -1,6 +1,7 @@
 package app.medley.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import app.medley.engine.Insight
@@ -97,6 +98,15 @@ interface PlatformUi {
     /** Returns a function that opens the system's own photo picker. */
     @Composable fun rememberPicker(onPicked: (List<String>) -> Unit): () -> Unit
 
-    /** Plays [file] in a loop. */
-    @Composable fun Video(file: OutputFile, muted: Boolean, modifier: Modifier)
+    /**
+     * Plays [file] in a loop. [time] is the position in milliseconds: playback starts from it and then keeps
+     * it up to date. [onShown] is called once the first picture is really on screen.
+     */
+    @Composable fun Video(file: OutputFile, muted: Boolean, playing: Boolean, time: MutableLongState, onShown: () -> Unit, modifier: Modifier)
 }
+
+/**
+ * The system's way back. While the user is still pulling, the function in the middle gets the progress from 0 to 1,
+ * and null if they let go without going back. Systems without such a gesture only ever call the last one.
+ */
+typealias BackGesture = @Composable (enabled: Boolean, onProgress: (Float?) -> Unit, onBack: () -> Unit) -> Unit

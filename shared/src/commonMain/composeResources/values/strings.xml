@@ -57,7 +57,7 @@
     <string name="adjust_done">Done</string>
     <string name="adjust_default">Use for all new posts</string>
     <string name="notice_defaults">New posts will start with these settings</string>
-    <string name="hint_swap">Tap two pictures to swap them</string>
+    <string name="hint_swap">Tap two pictures to swap, or drag one</string>
     <string name="hint_swap_second">Now tap the picture to swap it with</string>
     <string name="hint_slide">Slide %1$d of %2$d</string>
     <string name="hint_making">Preview. The finished video is %1$d% done</string>
@@ -97,6 +97,10 @@
     <string name="sec_reel">Reels</string>
     <string name="sec_mosaic">Video collages</string>
     <string name="sec_export">Saved files</string>
+    <string name="sec_app">This app</string>
+    <string name="set_vibration">Vibrate on touch</string>
+    <string name="set_less_motion">Less motion</string>
+    <string name="set_less_motion_help">Screens and pictures change place at once.</string>
     <string name="sec_ai">Understanding requests</string>
     <string name="sec_pictures">Pictures in this post</string>
 

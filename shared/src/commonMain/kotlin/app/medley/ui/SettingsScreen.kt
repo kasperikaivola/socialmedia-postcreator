@@ -79,6 +79,10 @@ fun SettingsScreen(prefs: Prefs, cloud: CloudSettings, onPrefs: (Prefs) -> Unit,
                     Toggle(stringResource(Res.string.set_device_ai), prefs.onDeviceAi, stringResource(Res.string.set_device_ai_help)) { onPrefs(prefs.copy(onDeviceAi = it)) }
                     CloudControls(cloud, onCloud)
                 }
+                Section(stringResource(Res.string.sec_app), "") {
+                    Toggle(stringResource(Res.string.set_vibration), prefs.vibration) { onPrefs(prefs.copy(vibration = it)) }
+                    Toggle(stringResource(Res.string.set_less_motion), prefs.lessMotion, stringResource(Res.string.set_less_motion_help)) { onPrefs(prefs.copy(lessMotion = it)) }
+                }
             }
             QuietButton(stringResource(if (asked) Res.string.settings_reset_confirm else Res.string.settings_reset), { if (asked) { onPrefs(Prefs()); resets++ }; asked = !asked })
         }
@@ -92,11 +96,11 @@ private fun CloudControls(initial: CloudSettings, onSave: (CloudSettings) -> Uni
     val latest by rememberUpdatedState(c); val save by rememberUpdatedState(onSave)
     DisposableEffect(Unit) { onDispose { if (latest != initial) save(latest) } }
     Toggle(stringResource(Res.string.cloud_switch), c.enabled, stringResource(Res.string.cloud_body)) { c = c.copy(enabled = it) }
-    if (c.enabled) {
+    Appear(c.enabled) {
         val badAddress = c.endpoint.isNotEmpty() && !c.endpoint.startsWith("https://")
-        OutlinedTextField(c.endpoint, { c = c.copy(endpoint = it.trim()) }, Modifier.fillMaxWidth(), label = { Text(stringResource(Res.string.cloud_endpoint)) }, singleLine = true, shape = ButtonShape,
+        OutlinedTextField(c.endpoint, { c = c.copy(endpoint = it.trim()) }, Modifier.control(), label = { Text(stringResource(Res.string.cloud_endpoint)) }, singleLine = true, shape = ButtonShape,
             isError = badAddress, supportingText = if (badAddress) ({ Text(stringResource(Res.string.cloud_https)) }) else null)
-        OutlinedTextField(c.model, { c = c.copy(model = it.trim()) }, Modifier.fillMaxWidth(), label = { Text(stringResource(Res.string.cloud_model)) }, singleLine = true, shape = ButtonShape)
-        OutlinedTextField(c.key, { c = c.copy(key = it.trim()) }, Modifier.fillMaxWidth(), label = { Text(stringResource(Res.string.cloud_key)) }, singleLine = true, shape = ButtonShape, visualTransformation = PasswordVisualTransformation())
+        OutlinedTextField(c.model, { c = c.copy(model = it.trim()) }, Modifier.control(), label = { Text(stringResource(Res.string.cloud_model)) }, singleLine = true, shape = ButtonShape)
+        OutlinedTextField(c.key, { c = c.copy(key = it.trim()) }, Modifier.control(), label = { Text(stringResource(Res.string.cloud_key)) }, singleLine = true, shape = ButtonShape, visualTransformation = PasswordVisualTransformation())
     }
 }

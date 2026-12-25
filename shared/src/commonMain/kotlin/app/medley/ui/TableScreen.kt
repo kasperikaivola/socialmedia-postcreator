@@ -1,5 +1,12 @@
 package app.medley.ui
 
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -47,27 +54,44 @@ import app.medley.studio.StudioState
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun TableScreen(s: StudioState, model: StudioModel, pick: () -> Unit, openSettings: () -> Unit) {
+fun TableScreen(s: StudioState, model: StudioModel, flight: Flight, pick: () -> Unit, openSettings: () -> Unit) {
     val desk = LocalDesk.current
-    Column(Modifier.fillMaxSize().background(desk.table).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val feel = LocalFeel.current
+    // Remembered so that the film still has its pictures while it is pushed away.
+    val last = remember { arrayOf(s) }
+    if (s.items.isNotEmpty()) last[0] = s
+    val top = WindowInsets.safeDrawing.getTop(LocalDensity.current)
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+        Row(Modifier.fillMaxWidth().graphicsLayer { translationY = -(size.height + top) * Flight.leaving(flight.t.value) }.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(Res.string.app_name), style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.weight(1f))
-            if (s.items.isNotEmpty()) QuietButton(stringResource(Res.string.start_over), model::startOver)
+            if (s.items.isNotEmpty()) QuietButton(stringResource(Res.string.start_over), { feel.press(); model.startOver() })
             QuietButton(stringResource(Res.string.settings), openSettings)
         }
-        if (s.items.isEmpty()) Empty(pick, Modifier.weight(1f))
-        else {
-            Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                val line = if (!s.ready || s.plan == null) stringResource(Res.string.looking, (s.analysed + 1).coerceAtMost(s.items.size), s.items.size)
-                else stringResource(Res.string.using, s.used.size, s.items.size)
-                Text(line, Modifier.weight(1f), desk.quiet, style = MaterialTheme.typography.bodyMedium)
-                QuietButton(stringResource(Res.string.add_more), pick)
-            }
-            ContactSheet(s.items, { s.insights[it]?.focus }, s.used, s.plan?.selection?.skipped.orEmpty(), model.frames, model::toggle,
-                Modifier.weight(1f).fillMaxWidth())
-            RequestPanel(s, model)
+        // The film is pushed in from below and pushes the empty strip out; starting over goes the other way.
+        AnimatedContent(s.items.isEmpty(), Modifier.weight(1f).graphicsLayer { translationY = (flight.root?.size?.height ?: 0) * Flight.leaving(flight.t.value) }, {
+            val way = if (targetState) -1 else 1
+            slideInVertically(feel.spring(0.55f, 0.9f, IntOffset.VisibilityThreshold)) { it * way } togetherWith slideOutVertically(feel.spring(0.55f, 0.9f, IntOffset.VisibilityThreshold)) { -it * way }
+        }) { empty -> if (empty) Empty(pick, Modifier.fillMaxSize()) else Film(if (s.items.isEmpty()) last[0] else s, model, flight, pick) }
+    }
+}
+
+@Composable
+private fun Film(s: StudioState, model: StudioModel, flight: Flight, pick: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val looking = !s.ready || s.plan == null
+            val line = if (looking) stringResource(Res.string.looking, (s.analysed + 1).coerceAtMost(s.items.size), s.items.size)
+            else stringResource(Res.string.using, s.used.size, s.items.size)
+            // Counting up while looking is too quick to roll.
+            val before = remember { HashMap<Int, String>() }
+            val key = if (looking) -1 else s.used.size
+            before[key] = line
+            Rolling(key, Modifier.weight(1f), { a, b -> b > a }) { Text(if (it == key) line else before[it].orEmpty(), Modifier.fillMaxWidth(), LocalDesk.current.quiet, style = MaterialTheme.typography.bodyMedium) }
+            QuietButton(stringResource(Res.string.add_more), pick)
         }
+        ContactSheet(s.items, { s.insights[it]?.focus }, s.used, s.plan?.selection?.skipped.orEmpty(), model.frames, flight, model::toggle, Modifier.weight(1f).fillMaxWidth())
+        RequestPanel(s, model)
     }
 }
 
@@ -93,7 +117,8 @@ private fun RequestPanel(s: StudioState, model: StudioModel) {
     val keyboard = LocalFocusManager.current
     // The field owns its text. Waiting for it to come back through the app state would lose letters on a busy phone.
     var text by remember { mutableStateOf(s.request) }
-    val go = { keyboard.clearFocus(); model.makePosts() }
+    val feel = LocalFeel.current
+    val go = { keyboard.clearFocus(); feel.press(); model.makePosts() }
     Column(Modifier.fillMaxWidth().background(desk.panel).imePadding().navigationBarsPadding().padding(top = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
             text, { text = it; model.write(it) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -105,9 +130,7 @@ private fun RequestPanel(s: StudioState, model: StudioModel) {
                 focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent),
         )
         Understood(s, model)
-        AnimatedContent(s.thinking, Modifier.padding(horizontal = 16.dp)) { busy ->
-            MainButton(stringResource(if (busy) Res.string.thinking else Res.string.make), go, Modifier.fillMaxWidth(), enabled = !busy && s.items.isNotEmpty())
-        }
+        MainButton(stringResource(if (s.thinking) Res.string.thinking else Res.string.make), go, Modifier.fillMaxWidth().padding(horizontal = 16.dp), s.items.isNotEmpty(), if (s.thinking) Work() else null)
     }
 }
 
@@ -119,12 +142,12 @@ private fun Understood(s: StudioState, model: StudioModel) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
         val mix = stringResource(Res.string.mixed)
         val kindNames = OutputKind.entries.associateWith { stringResource(it.text) }
-        Setting(stringResource(Res.string.chip_output), if (b.kinds.isEmpty()) mix else b.kinds.sorted().joinToString(" + ") { kindNames.getValue(it) },
+        Setting(stringResource(Res.string.chip_output), if (b.kinds.isEmpty()) mix else b.kinds.sorted().joinToString(" + ") { kindNames.getValue(it) }, { k -> b.kinds == setOfNotNull(k) },
             listOf<Pair<OutputKind?, String>>(null to mix) + kindNames.map { it.key to it.value }, { k -> model.tweak { it.copy(kinds = setOfNotNull(k)) } })
-        Setting(stringResource(Res.string.chip_shape), b.format?.label ?: auto, formatOptions(), { f -> model.tweak { it.copy(format = f) } })
-        Setting(stringResource(Res.string.chip_look), stringResource(b.look.text), lookOptions(), { l -> model.tweak { it.copy(look = l) } })
-        Setting(stringResource(Res.string.chip_pace), stringResource(b.pace.text), Pace.entries.map { it to stringResource(it.text) }, { p -> model.tweak { it.copy(pace = p) } })
-        Setting(stringResource(Res.string.chip_length), b.durationSec?.let { stringResource(Res.string.seconds, it) } ?: auto,
+        Setting(stringResource(Res.string.chip_shape), b.format?.label ?: auto, { it == b.format }, formatOptions(), { f -> model.tweak { it.copy(format = f) } })
+        Setting(stringResource(Res.string.chip_look), stringResource(b.look.text), { it == b.look }, lookOptions(), { l -> model.tweak { it.copy(look = l) } })
+        Setting(stringResource(Res.string.chip_pace), stringResource(b.pace.text), { it == b.pace }, Pace.entries.map { it to stringResource(it.text) }, { p -> model.tweak { it.copy(pace = p) } })
+        Setting(stringResource(Res.string.chip_length), b.durationSec?.let { stringResource(Res.string.seconds, it) } ?: auto, { it == b.durationSec },
             listOf(7, 15, 30, 60, 90).map { it to stringResource(Res.string.seconds, it) }, { d -> model.tweak { it.copy(seconds = d) } })
     }
 }

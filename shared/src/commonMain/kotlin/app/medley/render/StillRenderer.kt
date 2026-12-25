@@ -49,7 +49,7 @@ class StillRenderer(private val resolver: FontFamily.Resolver, private val famil
 
     /** A measurer per call: they cache internally and are not safe to share between export and UI threads. */
     fun title(spec: TitleSpec, width: Float, height: Float) =
-        fitTitle(TextMeasurer(resolver, LocaleList.current, density, LayoutDirection.Ltr, cacheSize = 0), family, spec, width, height)
+        FittedTitle(fitTitle(TextMeasurer(resolver, LocaleList.current, density, LayoutDirection.Ltr, cacheSize = 0), family, spec, width, height), width)
 
     fun source(library: MediaLibrary, items: Map<String, MediaRef>): PageSource = object : PageSource {
         override suspend fun page(page: Page, grade: Grade, width: Int, height: Int) = render(page, grade, library, items, width, height)
